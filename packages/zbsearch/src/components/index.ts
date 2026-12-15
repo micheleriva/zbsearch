@@ -251,7 +251,7 @@ export function findWords(
   for (let w = 0; w < words.length; w++) {
     const word = words[w]
     const wordParts = parts.get(word)
-    const tailIds = tail[word]
+    const tailIds = Object.hasOwn(tail, word) ? tail[word] : undefined
 
     let size = tailIds ? tailIds.length : 0
     if (wordParts) {

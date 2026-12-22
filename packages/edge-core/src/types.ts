@@ -16,6 +16,7 @@ export interface IndexMeta {
   id: string
   name: string
   schema?: AnySchema
+  inferredSchema?: AnySchema
   settings: IndexSettings
   shards?: { count: number }
   liveVersion: string | null
@@ -28,6 +29,17 @@ export interface IndexMeta {
   lastRebuildAt: string | null
   createdAt: string
   updatedAt: string
+}
+
+export interface SkippedDocument {
+  indexId: string
+  id: string
+  reason: string
+}
+
+export interface RebuildResult extends IndexMeta {
+  /** Buffered documents left out of the snapshot because they do not match the index schema. */
+  skippedDocuments?: SkippedDocument[]
 }
 
 export interface BufferHead {

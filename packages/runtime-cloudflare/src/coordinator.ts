@@ -7,6 +7,8 @@ import {
   newChangeId,
   saveBufferHead,
   saveIndexMeta,
+  settleInferredSchema,
+  trackInferredSchema,
   walOpenSegmentKey,
   walSegmentKey,
   WAL_SEGMENT_MAX_BYTES,
@@ -140,6 +142,7 @@ export class IndexCoordinator {
 
       if (metaObj) {
         const meta = decodeJson<IndexMeta>(metaObj.body)
+        trackInferredSchema(meta, ops)
         meta.pendingOps = head.pendingOps
         meta.status = meta.liveVersion ? meta.status : 'empty'
         await saveIndexMeta(storage, meta)
@@ -180,6 +183,7 @@ export class IndexCoordinator {
       meta.pendingOps = head.pendingOps
       meta.lastRebuildAt = result.lastRebuildAt
       meta.lastAppliedOffset = null
+      settleInferredSchema(meta, result.schema, head.pendingOps)
       await saveIndexMeta(this.storage, meta)
       return meta
     })

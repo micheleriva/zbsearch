@@ -39,6 +39,14 @@ export function load<T extends AnyZBSearch>(zbsearch: T, raw: unknown): void {
   }
 }
 
+export function findInternalDocumentId(store: InternalDocumentIDStore, id: DocumentID): InternalDocumentID | undefined {
+  if (typeof id === 'number' && id <= store.internalIdToId.length) {
+    return id
+  }
+
+  return store.idToInternalId.get(String(id))
+}
+
 export function getInternalDocumentId(store: InternalDocumentIDStore, id: DocumentID): InternalDocumentID {
   if (typeof id === 'string') {
     const internalId = store.idToInternalId.get(id)

@@ -4,7 +4,7 @@ import {
   DocumentID,
   InternalDocumentID,
   InternalDocumentIDStore,
-  getInternalDocumentId
+  findInternalDocumentId
 } from './internal-document-id-store.js'
 
 export interface DocumentsStore extends AnyDocumentStore {
@@ -28,9 +28,9 @@ export function get<T extends AnyZBSearch, ResultDocument extends TypedDocument<
   store: DocumentsStore,
   id: DocumentID
 ): Optional<ResultDocument> {
-  const internalId = getInternalDocumentId(store.sharedInternalDocumentStore, id)
+  const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, id)
 
-  return store.docs[internalId]
+  return internalId === undefined ? undefined : (store.docs[internalId] as Optional<ResultDocument>)
 }
 
 export function getMultiple<T extends AnyZBSearch, ResultDocument extends TypedDocument<T>>(
@@ -41,8 +41,8 @@ export function getMultiple<T extends AnyZBSearch, ResultDocument extends TypedD
   const found: (ResultDocument | undefined)[] = Array.from({ length: idsLength })
 
   for (let i = 0; i < idsLength; i++) {
-    const internalId = getInternalDocumentId(store.sharedInternalDocumentStore, ids[i])
-    found[i] = store.docs[internalId]
+    const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, ids[i])
+    found[i] = internalId === undefined ? undefined : (store.docs[internalId] as ResultDocument)
   }
 
   return found
@@ -71,9 +71,9 @@ export function store(
 }
 
 export function remove(store: DocumentsStore, id: DocumentID): boolean {
-  const internalId = getInternalDocumentId(store.sharedInternalDocumentStore, id)
+  const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, id)
 
-  if (typeof store.docs[internalId] === 'undefined') {
+  if (internalId === undefined || typeof store.docs[internalId] === 'undefined') {
     return false
   }
 

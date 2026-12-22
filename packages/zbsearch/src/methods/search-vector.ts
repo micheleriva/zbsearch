@@ -9,6 +9,7 @@ import { Language } from '../index.js'
 import { runBeforeSearch, runAfterSearch } from '../components/hooks.js'
 import { DEFAULT_SIMILARITY } from '../trees/vector.js'
 import { applyPinningRules } from '../components/pinning-manager.js'
+import { getWhereFiltersIDs } from '../components/where-filters.js'
 import { fetchDocuments } from './fetch-documents.js'
 
 export function innerVectorSearch<T extends AnyZBSearch, ResultDocument = TypedDocument<T>>(
@@ -37,12 +38,11 @@ export function innerVectorSearch<T extends AnyZBSearch, ResultDocument = TypedD
     throw createError('INVALID_INPUT_VECTOR', vector.property, vectorSize, vector.value.length)
   }
 
-  const index = zbsearch.data.index
   let whereFiltersIDs: Set<InternalDocumentID> | undefined = precomputedWhereFiltersIDs
   const hasFilters = Object.keys(params.where ?? {}).length > 0
 
   if (hasFilters && whereFiltersIDs === undefined) {
-    whereFiltersIDs = zbsearch.index.searchByWhereClause(index, zbsearch.tokenizer, params.where!, language)
+    whereFiltersIDs = getWhereFiltersIDs(zbsearch, params.where!, language)
   }
 
   return vectorIndex.node.find(vector.value as Float32Array, params.similarity ?? DEFAULT_SIMILARITY, whereFiltersIDs, {

@@ -1,3 +1,4 @@
+import { createExactMatcher } from '../components/exact-match.js'
 import { getFacets } from '../components/facets.js'
 import { getGroups } from '../components/groups.js'
 import { runAfterSearch, runBeforeSearch } from '../components/hooks.js'
@@ -7,6 +8,7 @@ import { applyPinningRules } from '../components/pinning-manager.js'
 import { getMatchingRules, type PinningStore } from '../components/pinning.js'
 import { assertPropertyIsStored, getStoreLayout, setHitsVectors } from '../components/store.js'
 import { Language } from '../components/tokenizer/languages.js'
+import { getWhereFiltersIDs } from '../components/where-filters.js'
 import { createError } from '../errors.js'
 import type {
   AnyZBSearch,
@@ -71,7 +73,7 @@ export function innerFullTextSearch<T extends AnyZBSearch>(
   let whereFiltersIDs: Set<number> | undefined = precomputedWhereFiltersIDs
 
   if (hasFilters && whereFiltersIDs === undefined) {
-    whereFiltersIDs = zbsearch.index.searchByWhereClause(index, zbsearch.tokenizer, params.where!, language)
+    whereFiltersIDs = getWhereFiltersIDs(zbsearch, params.where!, language)
   }
 
   let uniqueDocsIDs: TokenScore[]
@@ -108,8 +110,7 @@ export function innerFullTextSearch<T extends AnyZBSearch>(
     // The text of the properties excluded from the documents store cannot be checked: for them, exact keeps the
     // documents the index matched exactly (case-insensitively).
     if (params.exact && term) {
-      const searchTerms = term.trim().split(/\s+/)
-      const exactRegexes = searchTerms.map((searchTerm) => new RegExp(`\\b${escapeRegex(searchTerm)}\\b`))
+      const matchesExactly = createExactMatcher(term)
       const { excluded } = getStoreLayout(zbsearch)
       const verifiableProperties = propertiesToSearch.filter((prop) => !excluded.has(prop))
       const hasUnverifiableProperties = verifiableProperties.length < propertiesToSearch.length
@@ -118,12 +119,8 @@ export function innerFullTextSearch<T extends AnyZBSearch>(
         if (!doc) return false
 
         for (const prop of verifiableProperties) {
-          const propValue = getPropValue(doc, prop)
-          if (typeof propValue === 'string') {
-            const hasAllTerms = exactRegexes.every((regex) => regex.test(propValue))
-            if (hasAllTerms) {
-              return true
-            }
+          if (matchesExactly(getPropValue(doc, prop))) {
+            return true
           }
         }
         return hasUnverifiableProperties
@@ -171,11 +168,6 @@ function selectsTopK<T extends AnyZBSearch, ResultDocument>(
     offset >= 0 &&
     getMatchingRules(zbsearch.data.pinning as PinningStore, params.term).length === 0
   )
-}
-
-// Helper function to escape regex special characters
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 // Helper function to get nested property value

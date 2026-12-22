@@ -1,5 +1,6 @@
 import { searchSuggestions as defaultSearchSuggestions } from '../components/index.js'
 import { InternalDocumentID } from '../components/internal-document-id-store.js'
+import { getWhereFiltersIDs } from '../components/where-filters.js'
 import { createError } from '../errors.js'
 import type {
   AnyZBSearch,
@@ -69,9 +70,7 @@ export function suggest<T extends AnyZBSearch>(
   }))
 
   const hasFilters = Object.keys(params.where ?? {}).length > 0
-  const whereFiltersIDs = hasFilters
-    ? zbsearch.index.searchByWhereClause(index, zbsearch.tokenizer, params.where!, language)
-    : undefined
+  const whereFiltersIDs = hasFilters ? getWhereFiltersIDs(zbsearch, params.where!, language) : undefined
 
   if (hasFilters && !whereFiltersIDs!.size) {
     return emptyResults(zbsearch, timeStart)

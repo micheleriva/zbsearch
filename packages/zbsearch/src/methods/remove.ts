@@ -4,6 +4,7 @@ import { getStoreLayout } from '../components/store.js'
 import { runMultipleHook, runSingleHook } from '../components/hooks.js'
 import {
   DocumentID,
+  findInternalDocumentId,
   getDocumentIdFromInternalId,
   getInternalDocumentId,
   InternalDocumentID
@@ -253,6 +254,12 @@ function removeSync<T extends AnyZBSearch>(
   return result
 }
 
+function getDocumentIdForHooks<T extends AnyZBSearch>(zbsearch: T, id: DocumentID): string {
+  const store = zbsearch.internalDocumentIDStore
+  const internalId = findInternalDocumentId(store, id)
+  return internalId === undefined ? id.toString() : getDocumentIdFromInternalId(store, internalId)
+}
+
 export function removeMultiple<T extends AnyZBSearch>(
   zbsearch: T,
   ids: DocumentID[],
@@ -288,14 +295,7 @@ async function removeMultipleAsync<T extends AnyZBSearch>(
     batchSize = 1000
   }
 
-  const docIdsForHooks = skipHooks
-    ? []
-    : ids.map((id) =>
-        getDocumentIdFromInternalId(
-          zbsearch.internalDocumentIDStore,
-          getInternalDocumentId(zbsearch.internalDocumentIDStore, id)
-        )
-      )
+  const docIdsForHooks = skipHooks ? [] : ids.map((id) => getDocumentIdForHooks(zbsearch, id))
 
   if (!skipHooks) {
     await runMultipleHook(zbsearch.beforeRemoveMultiple, zbsearch, docIdsForHooks)
@@ -346,14 +346,7 @@ function removeMultipleSync<T extends AnyZBSearch>(
     batchSize = 1000
   }
 
-  const docIdsForHooks = skipHooks
-    ? []
-    : ids.map((id) =>
-        getDocumentIdFromInternalId(
-          zbsearch.internalDocumentIDStore,
-          getInternalDocumentId(zbsearch.internalDocumentIDStore, id)
-        )
-      )
+  const docIdsForHooks = skipHooks ? [] : ids.map((id) => getDocumentIdForHooks(zbsearch, id))
 
   if (!skipHooks) {
     runMultipleHook(zbsearch.beforeRemoveMultiple, zbsearch, docIdsForHooks)

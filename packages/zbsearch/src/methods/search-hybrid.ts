@@ -17,6 +17,7 @@ import { innerFullTextSearch } from './search-fulltext.js'
 import { innerVectorSearch } from './search-vector.js'
 import { runAfterSearch, runBeforeSearch } from '../components/hooks.js'
 import { applyPinningRules } from '../components/pinning-manager.js'
+import { getWhereFiltersIDs } from '../components/where-filters.js'
 
 export function innerHybridSearch<T extends AnyZBSearch, ResultDocument = TypedDocument<T>>(
   zbsearch: T,
@@ -27,12 +28,7 @@ export function innerHybridSearch<T extends AnyZBSearch, ResultDocument = TypedD
   let whereFiltersIDs: Set<InternalDocumentID> | undefined
 
   if (hasFilters) {
-    whereFiltersIDs = zbsearch.index.searchByWhereClause(
-      zbsearch.data.index,
-      zbsearch.tokenizer,
-      params.where!,
-      language
-    )
+    whereFiltersIDs = getWhereFiltersIDs(zbsearch, params.where!, language)
   }
 
   const hasFullTextInput = Boolean(params.term) || Boolean(params.properties)

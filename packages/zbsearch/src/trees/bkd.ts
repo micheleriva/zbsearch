@@ -156,24 +156,66 @@ export class BKDTree {
   }
 
   private deleteNode(node: BKDNode): void {
-    const parent = node.parent
-    const child = node.left ? node.left : node.right
-    if (child) {
-      child.parent = parent
+    let depth = 0
+    for (let ancestor = node.parent; ancestor != null; ancestor = ancestor.parent) {
+      depth++
     }
 
-    if (parent) {
-      if (parent.left === node) {
-        parent.left = child
-      } else if (parent.right === node) {
-        parent.right = child
+    // Moving a subtree to another level would flip its split axes, so pull up the axis minimum until a leaf is left
+    while (node.left != null || node.right != null) {
+      // The minimum has to come from the right side: every other point there is >= the new split value
+      if (node.right == null) {
+        node.right = node.left
+        node.left = null
       }
+
+      const min = this.findMin(node.right!, depth + 1, depth & 1)
+      node.point = min.node.point
+      node.docIDs = min.node.docIDs
+      this.nodeMap.set(this.getPointKey(node.point), node)
+
+      node = min.node
+      depth = min.depth
+    }
+
+    const parent = node.parent
+    if (parent == null) {
+      this.root = null
+    } else if (parent.left === node) {
+      parent.left = null
     } else {
-      this.root = child
-      if (this.root) {
-        this.root.parent = null
+      parent.right = null
+    }
+  }
+
+  private findMin(root: BKDNode, rootDepth: number, axis: number): { node: BKDNode; depth: number } {
+    let min = root
+    let minDepth = rootDepth
+    const stack: BKDNode[] = [root]
+    const depths: number[] = [rootDepth]
+
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      const depth = depths.pop()!
+
+      if (axis === 0 ? node.point.lon < min.point.lon : node.point.lat < min.point.lat) {
+        min = node
+        minDepth = depth
+      }
+
+      if (node.left != null) {
+        stack.push(node.left)
+        depths.push(depth + 1)
+      }
+
+      // When the node splits on the same axis, nothing on its right can be smaller
+      if (node.right != null && (depth & 1) !== axis) {
+        stack.push(node.right)
+        depths.push(depth + 1)
       }
     }
+
+    return { node: min, depth: minDepth }
   }
 
   searchByRadius(

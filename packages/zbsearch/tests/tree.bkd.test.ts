@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { create, insertMultiple, remove, search } from '../src/index.js'
 import { BKDTree } from '../src/trees/bkd.js'
 
 const coordinates = [
@@ -215,4 +216,110 @@ describe('removeDocByID', () => {
 
     expect(tree.contains({ lat: 37.8207190397588, lon: -122.47838916631231 })).toBe(false)
   })
+
+  it('should keep both subtrees when the removed node has two children', () => {
+    const db = create({ schema: { location: 'geopoint' } as const })
+    insertMultiple(db, [
+      { id: 'root', location: { lon: 0, lat: 0 } },
+      { id: 'west', location: { lon: -1, lat: 0 } },
+      { id: 'east', location: { lon: 1, lat: 0 } }
+    ])
+
+    remove(db, 'root')
+
+    const results = search(db, {
+      where: { location: { radius: { coordinates: { lon: 0, lat: 0 }, value: 500, unit: 'km' } } }
+    }) as { hits: { id: string }[] }
+
+    expect(results.hits.map(({ id }) => id).sort()).toEqual(['east', 'west'])
+  })
+
+  it('should keep the split axes valid when the removed node has a single child', () => {
+    const tree = new BKDTree()
+    tree.insert({ lon: 0, lat: 0 }, [1])
+    tree.insert({ lon: 5, lat: 5 }, [2])
+    tree.insert({ lon: 9, lat: 1 }, [3])
+    tree.insert({ lon: 1, lat: 9 }, [4])
+
+    tree.removeDocByID({ lon: 0, lat: 0 }, 1)
+
+    expect(idsInBox(tree, 8, 0, 10, 2)).toEqual([3])
+    expect(idsInBox(tree, 0, 8, 2, 10)).toEqual([4])
+  })
+
+  it('should match a linear scan while points are removed and inserted in random order', () => {
+    const random = createRandom(42)
+    const coordinate = () => Math.floor(random() * 20)
+
+    for (let round = 0; round < 50; round++) {
+      let tree = new BKDTree()
+      const points = new Map<number, { lon: number; lat: number }>()
+      let nextId = 1
+
+      const insertPoint = () => {
+        const point = { lon: coordinate(), lat: coordinate() }
+        points.set(nextId, point)
+        tree.insert(point, [nextId++])
+      }
+
+      for (let i = 0; i < 60; i++) {
+        insertPoint()
+      }
+
+      while (points.size > 0) {
+        const ids = [...points.keys()]
+        const id = ids[Math.floor(random() * ids.length)]
+        const point = points.get(id)!
+        points.delete(id)
+        tree.removeDocByID(point, id)
+
+        if (random() < 0.2) {
+          insertPoint()
+        }
+        if (random() < 0.1) {
+          tree = BKDTree.fromJSON(JSON.parse(JSON.stringify(tree)))
+        }
+
+        const minLon = coordinate() - 0.5
+        const minLat = coordinate() - 0.5
+        const maxLon = minLon + 8
+        const maxLat = minLat + 8
+        const expected = [...points]
+          .filter(([, { lon, lat }]) => lon > minLon && lon < maxLon && lat > minLat && lat < maxLat)
+          .map(([pointId]) => pointId)
+          .sort((a, b) => a - b)
+
+        expect(idsInBox(tree, minLon, minLat, maxLon, maxLat)).toEqual(expected)
+        for (const [pointId, remaining] of points) {
+          expect(tree.getDocIDsByCoordinates(remaining)).toContain(pointId)
+        }
+      }
+
+      expect(tree.root).toBe(null)
+      expect(tree.nodeMap.size).toBe(0)
+    }
+  })
 })
+
+function idsInBox(tree: BKDTree, minLon: number, minLat: number, maxLon: number, maxLat: number): number[] {
+  const box = [
+    { lon: minLon, lat: minLat },
+    { lon: maxLon, lat: minLat },
+    { lon: maxLon, lat: maxLat },
+    { lon: minLon, lat: maxLat }
+  ]
+
+  return tree
+    .searchByPolygon(box)
+    .flatMap(({ docIDs }) => docIDs)
+    .sort((a, b) => a - b)
+}
+
+function createRandom(seed: number): () => number {
+  let state = seed
+
+  return () => {
+    state = (state * 1664525 + 1013904223) % 4294967296
+    return state / 4294967296
+  }
+}

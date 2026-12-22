@@ -1,6 +1,6 @@
 {
   "name": "@zbsearch/stemmers",
-  "version": "4.0.4",
+  "version": "4.0.6",
   "description": "Stemmers for ZBSearch",
   "keywords": [
     "full-text",

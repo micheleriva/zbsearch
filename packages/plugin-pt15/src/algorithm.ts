@@ -41,6 +41,7 @@ export type PositionsStorage = [
 ]
 
 export interface PT15IndexStore extends AnyIndexStore {
+  sharedInternalDocumentStore: internalDocumentIDStore.InternalDocumentIDStore
   indexes: Record<string, Tree>
   searchableProperties: string[]
   searchablePropertiesWithTypes: Record<string, SearchableType>

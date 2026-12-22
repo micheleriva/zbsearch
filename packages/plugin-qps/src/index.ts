@@ -23,7 +23,7 @@ import {
   uniqueTokens
 } from './algorithm.js'
 import { radix } from 'zbsearch/trees'
-import { setIntersection } from 'zbsearch/internals'
+import { searchLogicalFilters, setIntersection } from 'zbsearch/internals'
 
 type InternalDocumentID = internalDocumentIDStore.InternalDocumentID
 type InternalDocumentIDStore = internalDocumentIDStore.InternalDocumentIDStore
@@ -69,6 +69,10 @@ function search<T extends AnyZBSearch>(
   for (let i = 0; i < propertiesToSearchLength; i++) {
     const prop = propertiesToSearch[i]
     const stats = index.stats[prop]
+    if (!stats) {
+      continue
+    }
+
     const boostPerProp = boost[prop] ?? 1
     args.radixNode = index.indexes[prop].node as radix.RadixTree
     args.stats = stats
@@ -90,6 +94,72 @@ function search<T extends AnyZBSearch>(
   return res
 }
 
+function searchPropertyFilters(
+  index: QPSIndexStorage,
+  tokenizer: Tokenizer,
+  filters: Record<string, any>,
+  language: string | undefined
+): Set<InternalDocumentID> {
+  const stringFiltersList = Object.entries(filters).filter(([propName]) => index.indexes[propName]?.type === 'Radix')
+
+  // If there are no string filters, we can use the regular search
+  if (stringFiltersList.length === 0) {
+    return Index.searchByWhereClause(index as unknown as Index.Index, tokenizer, filters, language)
+  }
+
+  let idsFromStringFilters: Set<InternalDocumentID> | undefined
+  for (const [propName, filter] of stringFiltersList) {
+    let tokens: string[] = []
+
+    if (Array.isArray(filter)) {
+      for (const item of filter) {
+        const token = tokenizer.tokenize(item as string, language)?.[0]
+        tokens.push(token)
+      }
+    } else {
+      tokens = tokenizer.tokenize(filter as string, language)
+    }
+
+    const radixTree = index.indexes[propName].node as radix.RadixTree
+    const propIds = new Set<InternalDocumentID>()
+    for (const token of tokens) {
+      const ret = radixTree.find({
+        term: token,
+        exact: true
+      })
+
+      const ids = ret[token]
+
+      if (ids) {
+        for (const id of ids) {
+          propIds.add(id)
+        }
+      }
+    }
+
+    if (idsFromStringFilters) {
+      idsFromStringFilters = setIntersection(idsFromStringFilters, propIds)
+    } else {
+      idsFromStringFilters = propIds
+    }
+  }
+
+  // Split the filters into string and non-string filters
+  const nonStringFiltersList = Object.entries(filters).filter(([propName]) => index.indexes[propName]?.type !== 'Radix')
+  if (nonStringFiltersList.length === 0) {
+    return idsFromStringFilters!
+  }
+
+  const idsFromNonStringFilters = Index.searchByWhereClause(
+    index as unknown as Index.Index,
+    tokenizer,
+    filters,
+    language
+  )
+
+  return setIntersection(idsFromStringFilters!, idsFromNonStringFilters)
+}
+
 export function pluginQPS(): ZBSearchPluginSync<unknown> {
   return {
     name: 'qps',
@@ -102,8 +172,9 @@ export function pluginQPS(): ZBSearchPluginSync<unknown> {
 function qpsComponents(schema: AnySchema): Partial<ObjectComponents<any, any, any, any>> {
   return {
     index: {
-      create: function create() {
+      create: function create(_: AnyZBSearch, sharedInternalDocumentStore: InternalDocumentIDStore) {
         const indexDatastore: QPSIndexStorage = {
+          sharedInternalDocumentStore,
           indexes: {},
           vectorIndexes: {},
           searchableProperties: [],
@@ -153,6 +224,7 @@ function qpsComponents(schema: AnySchema): Partial<ObjectComponents<any, any, an
         const radixTree = indexDatastorage.indexes[prop].node as radix.RadixTree
 
         stats.tokenQuantums[internalId] = {}
+        stats.tokensLength.delete(internalId)
 
         if (Array.isArray(value)) {
           for (const item of value) {
@@ -222,68 +294,9 @@ function qpsComponents(schema: AnySchema): Partial<ObjectComponents<any, any, an
         filters: Partial<WhereCondition<T['schema']>>,
         language: string | undefined
       ) {
-        const stringFiltersList = Object.entries(filters).filter(
-          ([propName]) => index.indexes[propName].type === 'Radix'
+        return searchLogicalFilters(filters, index.sharedInternalDocumentStore, (properties) =>
+          searchPropertyFilters(index, tokenizer, properties, language)
         )
-
-        // If there are no string filters, we can use the regular search
-        if (stringFiltersList.length === 0) {
-          return Index.searchByWhereClause(index as unknown as Index.Index, tokenizer, filters, language)
-        }
-
-        let idsFromStringFilters: Set<InternalDocumentID> | undefined
-        for (const [propName, filter] of stringFiltersList) {
-          let tokens: string[] = []
-
-          if (Array.isArray(filter)) {
-            for (const item of filter) {
-              const token = tokenizer.tokenize(item as string, language)?.[0]
-              tokens.push(token)
-            }
-          } else {
-            tokens = tokenizer.tokenize(filter as string, language)
-          }
-
-          const radixTree = index.indexes[propName].node as radix.RadixTree
-          const propIds = new Set<InternalDocumentID>()
-          for (const token of tokens) {
-            const ret = radixTree.find({
-              term: token,
-              exact: true
-            })
-
-            const ids = ret[token]
-
-            if (ids) {
-              for (const id of ids) {
-                propIds.add(id)
-              }
-            }
-          }
-
-          if (idsFromStringFilters) {
-            idsFromStringFilters = setIntersection(idsFromStringFilters, propIds)
-          } else {
-            idsFromStringFilters = propIds
-          }
-        }
-
-        // Split the filters into string and non-string filters
-        const nonStringFiltersList = Object.entries(filters).filter(
-          ([propName]) => index.indexes[propName].type !== 'Radix'
-        )
-        if (nonStringFiltersList.length === 0) {
-          return idsFromStringFilters
-        }
-
-        const idsFromNonStringFilters = Index.searchByWhereClause(
-          index as unknown as Index.Index,
-          tokenizer,
-          filters,
-          language
-        )
-
-        return setIntersection(idsFromStringFilters!, idsFromNonStringFilters)
       },
       getSearchableProperties: function getSearchableProperties(index: QPSIndexStorage): string[] {
         return index.searchableProperties

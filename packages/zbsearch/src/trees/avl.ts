@@ -282,14 +282,12 @@ export class AVLTree<K, V> {
   public removeDocument(key: K, id: V) {
     const node = this.findNodeByKey(key)
 
-    if (!node) {
+    if (!node || !node.v.delete(id)) {
       return
     }
 
-    if (node.v.size === 1) {
+    if (node.v.size === 0) {
       this.root = this.removeNode(this.root, key)
-    } else {
-      node.v.delete(id)
     }
   }
 

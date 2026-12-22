@@ -109,6 +109,32 @@ describe('update method', () => {
     })
   })
 
+  it.each([
+    ['sync', undefined],
+    ['async', { beforeInsert: async () => {} }]
+  ])('should insert the generated ID that was checked (%s)', async (_, hooks) => {
+    let next = 1
+    const db = create({
+      schema: { title: 'string' } as const,
+      components: { getDocumentIndexId: (doc: { id?: string }) => doc.id ?? String(next++) },
+      plugins: hooks ? [{ name: 'async-hooks', ...hooks }] : []
+    })
+    await insert(db, { id: 'a', title: 'first' })
+    await insert(db, { id: '2', title: 'second' })
+
+    expect(await update(db, 'a', { title: 'third' })).toBe('1')
+    expect(next).toBe(2)
+
+    expect(count(db)).toBe(2)
+    expect(getByID(db, '1')).toEqual({ title: 'third' })
+    expect(getByID(db, '2')).toEqual({ id: '2', title: 'second' })
+
+    await expect(async () => update(db, '1', { title: 'fourth' })).rejects.toMatchObject({
+      code: 'DOCUMENT_ALREADY_EXISTS'
+    })
+    expect(getByID(db, '1')).toEqual({ title: 'third' })
+  })
+
   it('should not register unused internal IDs when the new ID is generated', () => {
     const db = create({ schema: { title: 'string' } as const })
     insert(db, { id: 'a', title: 'first' })

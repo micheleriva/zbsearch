@@ -236,8 +236,8 @@ Runs before an `insertMultiple` operation. Receives the ZBSearch instance and th
 
 <Callout type="caution">
 Since the `insertMultiple` operation is calling the `insert` operation underneath,
-the `beforeInsertMultiple` hook will be called for each document. \
- If there's an existing `beforeInsert` hook in the plugin, it will be called for each document as well.
+an existing `beforeInsert` hook in the plugin will be called for each document as well. \
+ The `beforeInsertMultiple` hook is called once, with all the documents.
 </Callout>
 
 ```js
@@ -258,8 +258,8 @@ Runs after an `insertMultiple` operation. Receives the ZBSearch instance and the
 
 <Callout type="caution">
 Since the `insertMultiple` operation is calling the `insert` operation underneath,
-the `afterInsertMultiple` hook will be called for each document. \
- If there's an existing `afterInsert` hook in the plugin, it will be called for each document as well.
+an existing `afterInsert` hook in the plugin will be called for each document as well. \
+ The `afterInsertMultiple` hook is called once, with all the documents.
 </Callout>
 
 ```js

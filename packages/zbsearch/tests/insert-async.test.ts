@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { count, create, getByID, insertMultiple, insertMultipleAsync, save, search } from '../src/index.js'
-import type { InsertProgress } from '../src/index.js'
+import {
+  count,
+  create,
+  getByID,
+  insertMultiple,
+  insertMultipleAsync,
+  save,
+  search,
+  updateMultiple,
+  upsertMultiple
+} from '../src/index.js'
+import type { AnyDocument, AnyZBSearch, InsertProgress, ZBSearchPlugin } from '../src/index.js'
 import { yieldToEventLoop } from '../src/utils.js'
 
 const schema = {
@@ -224,6 +234,127 @@ describe('insertMultipleAsync', () => {
     await insertMultipleAsync(db, [{ title: 'running quickly' }], { batchSize: 1, language: 'english' })
 
     expect(search(db, { term: 'running' }).count).toBe(1)
+  })
+})
+
+describe('bulk insertion hooks', () => {
+  type Hooks = Partial<ZBSearchPlugin>
+  type BulkInsert = (db: AnyZBSearch, docs: AnyDocument[], skipHooks?: boolean) => Promise<string[]> | string[]
+
+  const methods: [string, BulkInsert][] = [
+    ['insertMultiple', (db, docs, skipHooks) => insertMultiple(db, docs, 2, undefined, skipHooks)],
+    ['insertMultipleAsync', (db, docs, skipHooks) => insertMultipleAsync(db, docs, { batchSize: 2, skipHooks })],
+    ['updateMultiple', (db, docs, skipHooks) => updateMultiple(db, [], docs, 2, undefined, skipHooks)],
+    ['upsertMultiple', (db, docs, skipHooks) => upsertMultiple(db, docs, 2, undefined, skipHooks)]
+  ]
+
+  function createDb(hooks: Hooks) {
+    return create({ schema, plugins: [{ name: 'hooks', ...hooks }] })
+  }
+
+  function findIds(db: AnyZBSearch, term: string): string[] {
+    const results = search(db, { term }) as { hits: { id: string }[] }
+    return results.hits.map(({ id }) => id).sort()
+  }
+
+  describe.each(methods)('%s', (_, bulkInsert) => {
+    it('should index the changes made by an async beforeInsert', async () => {
+      const db = createDb({
+        beforeInsert: async (_db, _id, doc) => {
+          await yieldToEventLoop()
+          doc!.title = 'changed'
+        }
+      })
+
+      await bulkInsert(db, makeDocs(3))
+
+      expect(findIds(db, 'changed')).toEqual(['doc-0', 'doc-1', 'doc-2'])
+      expect(findIds(db, 'fox')).toEqual([])
+    })
+
+    it('should wait for an async afterInsert', async () => {
+      const seen: string[] = []
+      const db = createDb({
+        afterInsert: async (_db, id) => {
+          await yieldToEventLoop()
+          seen.push(id)
+        }
+      })
+
+      await bulkInsert(db, makeDocs(3))
+
+      expect(seen).toEqual(['doc-0', 'doc-1', 'doc-2'])
+    })
+
+    it.each([
+      ['sync', () => {}],
+      ['async', async () => yieldToEventLoop()]
+    ])('should run a %s beforeInsertMultiple once, before anything is inserted', async (kind, wait) => {
+      const calls: number[] = []
+      const change = (db: AnyZBSearch, docs: AnyDocument[]) => {
+        calls.push(docs.length, count(db))
+        for (const doc of docs) {
+          doc.title = 'changed'
+        }
+      }
+      const db = createDb({
+        beforeInsertMultiple:
+          kind === 'sync'
+            ? change
+            : async (zbsearch, docs) => {
+                await wait()
+                change(zbsearch, docs)
+              }
+      })
+
+      await bulkInsert(db, makeDocs(5))
+
+      expect(calls).toEqual([5, 0])
+      expect(findIds(db, 'changed')).toHaveLength(5)
+    })
+
+    it('should not run beforeInsertMultiple with skipHooks', async () => {
+      let calls = 0
+      const db = createDb({
+        beforeInsertMultiple: () => {
+          calls++
+        }
+      })
+
+      await bulkInsert(db, makeDocs(3), true)
+
+      expect(calls).toBe(0)
+      expect(count(db)).toBe(3)
+    })
+  })
+
+  it('should insert the vectors added by an async beforeInsert', async () => {
+    const db = create({
+      schema: { title: 'string', embedding: 'vector[2]' } as const,
+      plugins: [
+        {
+          name: 'embeddings',
+          beforeInsert: async (_db, id, doc) => {
+            await yieldToEventLoop()
+            doc!.embedding = id === 'a' ? [1, 0] : [0, 1]
+          }
+        }
+      ]
+    })
+
+    await insertMultiple(db, [
+      { id: 'a', title: 'first' },
+      { id: 'b', title: 'second' }
+    ])
+
+    const results = await search(db, { mode: 'vector', vector: { property: 'embedding', value: [1, 0] } })
+    expect(results.hits.map(({ id }) => id)).toEqual(['a'])
+  })
+
+  it('should stay synchronous when every hook is synchronous', () => {
+    const db = createDb({ beforeInsert: () => {}, beforeInsertMultiple: () => {} })
+
+    expect(insertMultiple(db, makeDocs(3))).toEqual(['doc-0', 'doc-1', 'doc-2'])
   })
 })
 

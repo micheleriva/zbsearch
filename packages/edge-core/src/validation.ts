@@ -1,7 +1,8 @@
-import { type AnySchema, type AnyZBSearch, components, create } from 'zbsearch'
+import { type AnyDocument, type AnySchema, type AnyZBSearch, type SearchableType, components, create } from 'zbsearch'
 import { inferSchemaFromDocument } from 'zbsearch/internals'
 
 import { badRequest } from './errors.js'
+import { isShardGroupMeta } from './shards.js'
 import type { BufferOp, IndexMeta, SkippedDocument } from './types.js'
 
 type WriteOp = Pick<BufferOp, 'op' | 'id'> & { doc?: unknown }
@@ -30,20 +31,37 @@ function schemaFromTypes(types: Record<string, string>): AnySchema {
   return schema
 }
 
-export function getKnownSchema(meta: IndexMeta, snapshotDb: AnyZBSearch | null = null): AnySchema {
-  if (!infersSchema(meta)) {
+export function getSnapshotSchema(meta: IndexMeta, snapshotDb: AnyZBSearch | null): AnySchema {
+  if (!infersSchema(meta) || !snapshotDb) {
     return meta.schema ?? {}
   }
 
-  if (meta.inferredSchema) {
-    return meta.inferredSchema
+  return schemaFromTypes(snapshotDb.index.getSearchablePropertiesWithTypes(snapshotDb.data.index))
+}
+
+function getWriteSchema(meta: IndexMeta): AnySchema {
+  return (infersSchema(meta) && meta.inferredSchema) || (meta.schema ?? {})
+}
+
+export function getIndexableProperties(
+  doc: AnyDocument,
+  types: Record<string, SearchableType>,
+  paths: string[]
+): Record<string, any> {
+  const properties: Record<string, any> = {}
+
+  for (const path of paths) {
+    try {
+      const value = components.getDocumentProperties(doc, [path])[path]
+      if (value !== undefined && !components.validateSchema({ [path]: value } as any, { [path]: types[path] })) {
+        properties[path] = value
+      }
+    } catch {
+      continue
+    }
   }
 
-  if (snapshotDb) {
-    return schemaFromTypes(snapshotDb.index.getSearchablePropertiesWithTypes(snapshotDb.data.index))
-  }
-
-  return meta.schema ?? {}
+  return properties
 }
 
 class DocumentChecker {
@@ -96,12 +114,15 @@ class DocumentChecker {
   }
 
   private createDb(schema: AnySchema): AnyZBSearch {
-    return create({ schema: structuredClone(schema), inferSchema: infersSchema(this.meta) })
+    return create({
+      schema: structuredClone(schema),
+      inferSchema: infersSchema(this.meta) && !isShardGroupMeta(this.meta)
+    })
   }
 }
 
 export function assertValidOps(meta: IndexMeta, ops: WriteOp[]): void {
-  const checker = new DocumentChecker(meta, getKnownSchema(meta))
+  const checker = new DocumentChecker(meta, getWriteSchema(meta))
 
   for (const op of ops) {
     const error = op.op === 'upsert' ? checker.findError(op.id, op.doc) : undefined

@@ -241,6 +241,73 @@ describe('inferred schemas', () => {
     assert.equal((await getStatus(storage, 'g')).pendingOps, 1)
   })
 
+  it('accepts a batch whose types only differ across shards', async () => {
+    const storage = new MemoryObjectStorage()
+    await createIndex(storage, { name: 'g', shards: 2 })
+    const other = Array.from({ length: 20 }, (_, i) => `d${i}`).find(
+      (id) => shardForDoc(id, 2) !== shardForDoc('d0', 2)
+    )!
+    const batch = (...docs: [string, unknown][]) =>
+      send(storage, 'POST', 'g/documents/batch', {
+        operations: docs.map(([id, title]) => ({ op: 'upsert', id, doc: { title } }))
+      })
+
+    assert.equal((await batch(['d0', 'text'], [other, 5])).status, 202)
+    assert.deepEqual(await searchIds(storage, 'g'), ['d0', other].sort())
+    assert.equal((await batch(['d0', 'text'], [other, 'text'])).status, 400)
+    assert.equal((await send(storage, 'POST', 'g/documents', { id: 5, document: {} })).status, 400)
+  })
+
+  describe.each([
+    ['null', { title: null }],
+    ['an empty array', { title: [] }],
+    ['an array of objects', { title: [{ a: 1 }] }],
+    ['a null parent', { title: null, meta: null }]
+  ])('when a property holds %s before its type is known', (_, doc) => {
+    const typed = { title: 'hello', meta: { year: 1 } }
+
+    async function expectBoth(storage: MemoryObjectStorage) {
+      for (let i = 0; i < 2; i++) {
+        assert.deepEqual(await searchIds(storage, 'i'), ['a', 'b'])
+        assert.deepEqual(await searchIds(storage, 'i', 'hello'), ['b'])
+        const { skippedDocuments, documents } = await rebuildIndex(storage, 'i')
+        assert.equal(skippedDocuments, undefined)
+        assert.equal(documents, 2)
+      }
+
+      await bufferUpsert(storage, 'i', 'c', { title: 'hello' })
+      const { hits } = (await runSearch(storage, cache, 'i', {})) as { hits: { id: string; document: unknown }[] }
+      assert.deepEqual(hits.find(({ id }) => id === 'a')!.document, { ...doc, id: 'a' })
+    }
+
+    it('keeps it when it was imported', async () => {
+      const storage = new MemoryObjectStorage()
+      await createIndex(storage, { name: 'i' })
+      await importDocuments(storage, 'i', [{ id: 'a', doc }])
+      await bufferUpsert(storage, 'i', 'b', typed)
+      await expectBoth(storage)
+    })
+
+    it('keeps it when it was buffered', async () => {
+      const storage = new MemoryObjectStorage()
+      await createIndex(storage, { name: 'i' })
+      await bufferUpsert(storage, 'i', 'a', doc)
+      await bufferUpsert(storage, 'i', 'b', typed)
+      await expectBoth(storage)
+    })
+
+    it('keeps it when a document stored before it gets the type', async () => {
+      const storage = new MemoryObjectStorage()
+      await createIndex(storage, { name: 'i' })
+      await importDocuments(storage, 'i', [
+        { id: 'b', doc: { other: 1 } },
+        { id: 'a', doc }
+      ])
+      await bufferUpsert(storage, 'i', 'b', typed)
+      await expectBoth(storage)
+    })
+  })
+
   it('infers undeclared properties next to the declared ones', async () => {
     const storage = new MemoryObjectStorage()
     await createIndex(storage, { name: 'i', schema: { title: 'string' }, settings: { inferSchema: true } })

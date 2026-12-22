@@ -37,7 +37,8 @@ import type {
 import {
   assertValidOps,
   dropInvalidOps,
-  getKnownSchema,
+  getIndexableProperties,
+  getSnapshotSchema,
   infersSchema,
   settleInferredSchema,
   trackInferredSchema
@@ -315,7 +316,7 @@ export async function importDocuments(
   })
   const rows = documents.map(({ id, doc }) => ({ ...doc, id }))
   if (rows.length > 0) {
-    insertMultiple(db, rows as any)
+    await insertMultiple(db, rows as any)
   }
 
   const snapshotBytes = encode(await save(db))
@@ -454,6 +455,31 @@ function getSnapshotDocuments(db: AnyZBSearch | null): Map<string, Record<string
   return docs
 }
 
+async function indexDocuments(
+  meta: IndexMeta,
+  schema: AnySchema,
+  documents: Map<string, Record<string, unknown>>
+): Promise<AnyZBSearch> {
+  const db: AnyZBSearch = create({
+    schema,
+    language: meta.settings.language as any,
+    inferSchema: infersSchema(meta),
+    store: SNAPSHOT_STORE,
+    components: {
+      // Documents were validated when written: a value older than the type of its property is stored but not indexed
+      validateSchema: () => undefined,
+      getDocumentProperties: (doc, paths) =>
+        getIndexableProperties(doc, db.index.getSearchablePropertiesWithTypes(db.data.index), paths)
+    }
+  })
+
+  if (documents.size > 0) {
+    await insertMultiple(db, Array.from(documents, ([id, doc]) => ({ ...doc, id })) as any)
+  }
+
+  return db
+}
+
 async function readPendingBufferOps(storage: ObjectStorage, meta: IndexMeta): Promise<BufferOp[]> {
   if (meta.pendingOps === 0) {
     return []
@@ -479,7 +505,7 @@ async function loadSearchableDb(
     return snapshotDb && { db: snapshotDb, includesBuffer: false }
   }
 
-  const { ops: bufferOps, schema } = dropInvalidOps(meta, pendingOps, getKnownSchema(meta, snapshotDb))
+  const { ops: bufferOps, schema } = dropInvalidOps(meta, pendingOps, getSnapshotSchema(meta, snapshotDb))
 
   if (bufferOps.length === 0) {
     return snapshotDb && { db: snapshotDb, includesBuffer: false }
@@ -490,16 +516,7 @@ async function loadSearchableDb(
     return null
   }
 
-  const db = create({
-    schema,
-    language: meta.settings.language as any,
-    inferSchema: infersSchema(meta),
-    store: SNAPSHOT_STORE
-  })
-  const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
-  if (documents.length > 0) {
-    insertMultiple(db, documents as any)
-  }
+  const db = await indexDocuments(meta, schema, merged)
   return { db, includesBuffer: true }
 }
 
@@ -620,19 +637,10 @@ async function runRebuild(
     const { ops: frozenOps, frozenSegmentKeys } = coordinator
       ? await coordinator.freezeForRebuild(indexId)
       : await freezeBufferForRebuild(storage, indexId)
-    const { ops: bufferOps, skipped, schema } = dropInvalidOps(meta, frozenOps, getKnownSchema(meta, snapshotDb))
+    const { ops: bufferOps, skipped, schema } = dropInvalidOps(meta, frozenOps, getSnapshotSchema(meta, snapshotDb))
     const merged = applyBufferOps(getSnapshotDocuments(snapshotDb), bufferOps)
 
-    const db = create({
-      schema,
-      language: meta.settings.language as any,
-      inferSchema: infersSchema(meta),
-      store: SNAPSHOT_STORE
-    })
-    const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
-    if (documents.length > 0) {
-      insertMultiple(db, documents as any)
-    }
+    const db = await indexDocuments(meta, schema, merged)
 
     const raw = await save(db)
     const snapshotBytes = encode(raw)
@@ -651,7 +659,7 @@ async function runRebuild(
     if (coordinator) {
       const finalized = await coordinator.finalizeAfterRebuild(indexId, frozenSegmentKeys, {
         version,
-        documents: documents.length,
+        documents: merged.size,
         indexSizeBytes: snapshotBytes.byteLength,
         lastRebuildAt,
         schema
@@ -666,8 +674,8 @@ async function runRebuild(
     settleInferredSchema(meta, schema, head.pendingOps)
     meta.liveVersion = version
     meta.buildingVersion = null
-    meta.status = documents.length > 0 || head.pendingOps > 0 ? 'ready' : 'empty'
-    meta.documents = documents.length
+    meta.status = merged.size > 0 || head.pendingOps > 0 ? 'ready' : 'empty'
+    meta.documents = merged.size
     meta.indexSizeBytes = snapshotBytes.byteLength
     meta.pendingOps = head.pendingOps
     meta.lastRebuildAt = lastRebuildAt

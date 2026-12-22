@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { create, insert, remove, search } from '../src/index.js'
 import { AVLTree } from '../src/trees/avl.js'
 
 describe('AVL Tree', () => {
@@ -129,6 +130,43 @@ describe('AVL Tree', () => {
       expect(tree.contains(key)).toBe(false)
     }
     expect(tree.root).toBe(null)
+  })
+
+  it('removeDocument only removes the node once its last id is gone', async () => {
+    const tree = new AVLTree<number, number>(0, [])
+    tree.insert(5, 1)
+    tree.insert(5, 2)
+
+    tree.removeDocument(5, 1)
+    tree.removeDocument(5, 1)
+    expect(tree.find(5)).toStrictEqual(new Set([2]))
+
+    tree.removeDocument(5, 2)
+    expect(tree.contains(5)).toBe(false)
+  })
+
+  it('removeDocument leaves the initial empty node alone when the id is not there', async () => {
+    const tree = new AVLTree<number, number>(0, [])
+    tree.insert(5, 1)
+
+    tree.removeDocument(0, 1)
+    expect(tree.contains(0)).toBe(true)
+
+    tree.insert(0, 2)
+    tree.removeDocument(0, 1)
+    expect(tree.find(0)).toStrictEqual(new Set([2]))
+    expect(tree.find(5)).toStrictEqual(new Set([1]))
+  })
+
+  it.each([0, 5])('removing a document that repeats the number %i keeps the other documents', async (value) => {
+    const db = create({ schema: { numbers: 'number[]' } as const })
+    insert(db, { id: 'a', numbers: [value, value] })
+    insert(db, { id: 'b', numbers: [value] })
+
+    remove(db, 'a')
+
+    const results = search(db, { where: { numbers: { eq: value } } }) as { hits: { id: string }[] }
+    expect(results.hits.map(({ id }) => id)).toEqual(['b'])
   })
 })
 

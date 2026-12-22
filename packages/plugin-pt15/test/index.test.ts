@@ -230,6 +230,14 @@ describe('logical filters', () => {
     }
   })
 
+  it('leaves removed documents out of `not`', () => {
+    for (const db of createDbs()) {
+      remove(db, '2')
+      expect(ids(db, { not: { age: { eq: 10 } } })).toEqual(['3'])
+      expect((search(db, { where: { not: { age: { eq: 10 } } } } as any) as any).count).toBe(1)
+    }
+  })
+
   it('refuses an unknown property', () => {
     const [db] = createDbs()
     expect(() => ids(db, { nope: 1 })).toThrow('Unknown filter property "nope"')

@@ -561,4 +561,20 @@ describe('frozen segments: edge cases', () => {
       expectParity(db, reference, { term })
     }
   })
+
+  it('finds a word that is also a property of Object.prototype, such as constructor', () => {
+    const db = create({ schema: { text: 'string' } as const })
+    const reference = create({ schema: { text: 'string' } as const })
+    const docs = [
+      { id: 'a', text: 'call the class constructor' },
+      { id: 'b', text: 'connect to the server' }
+    ]
+    for (const target of [db, reference]) insertMultiple(target, docs)
+    freeze(db)
+
+    expect(search(db, { term: 'constructor' }).hits.map((h) => h.id)).toStrictEqual(['a'])
+    for (const term of ['constructor', 'con']) {
+      expectParity(db, reference, { term })
+    }
+  })
 })

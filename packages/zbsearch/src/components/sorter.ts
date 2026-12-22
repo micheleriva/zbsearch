@@ -13,6 +13,7 @@ import { safeArrayPush, yieldToEventLoop } from '../utils.js'
 import { isVectorType } from './defaults.js'
 import {
   DocumentID,
+  findInternalDocumentId,
   getInternalDocumentId,
   InternalDocumentID,
   InternalDocumentIDStore
@@ -262,11 +263,9 @@ function remove(sorter: Sorter, prop: string, id: DocumentID) {
     return
   }
   const s = sorter.sorts[prop] as PropertySort<SortValue>
-  const internalId = getInternalDocumentId(sorter.sharedInternalDocumentStore, id)
+  const internalId = findInternalDocumentId(sorter.sharedInternalDocumentStore, id)
 
-  const index = s.docs.get(internalId)
-
-  if (index === undefined) return
+  if (internalId === undefined || !s.docs.has(internalId)) return
 
   s.docs.delete(internalId)
   s.orderedDocsToRemove.set(internalId, true)
@@ -293,7 +292,7 @@ function sortByPackedPositions(
   let indexedCount = 0
 
   for (let i = 0; i < docIdsLength; i++) {
-    const position = s.docs.get(getInternalDocumentId(sorter.sharedInternalDocumentStore, docIds[i][0]))
+    const position = s.docs.get(findInternalDocumentId(sorter.sharedInternalDocumentStore, docIds[i][0])!)
 
     if (position === undefined) {
       unindexed.push(docIds[i])
@@ -352,8 +351,8 @@ function sortBy<T extends AnyZBSearch>(
     // This sort algorithm works leveraging on
     // that s.docs is a map of docId -> position
     // If a document is not indexed, it will be not present in the map
-    const indexOfA = s.docs.get(getInternalDocumentId(sorter.sharedInternalDocumentStore, a[0]))
-    const indexOfB = s.docs.get(getInternalDocumentId(sorter.sharedInternalDocumentStore, b[0]))
+    const indexOfA = s.docs.get(findInternalDocumentId(sorter.sharedInternalDocumentStore, a[0])!)
+    const indexOfB = s.docs.get(findInternalDocumentId(sorter.sharedInternalDocumentStore, b[0])!)
     const isAIndexed = typeof indexOfA !== 'undefined'
     const isBIndexed = typeof indexOfB !== 'undefined'
 

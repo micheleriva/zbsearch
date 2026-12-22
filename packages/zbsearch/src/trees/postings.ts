@@ -1,3 +1,4 @@
+import { setOwnValue } from '../utils.js'
 import { InternalDocumentID } from '../components/internal-document-id-store.js'
 
 export type PostingsMap = Map<string, InternalDocumentID[]>
@@ -85,7 +86,7 @@ export function serializePostingsMap(postings: PostingsMap): SerializedPostings 
   const out: SerializedPostings = {}
   for (const [word, ids] of postings) {
     if (ids.length > 0) {
-      out[word] = encodePostings(ids)
+      setOwnValue(out, word, encodePostings(ids))
     }
   }
   return out

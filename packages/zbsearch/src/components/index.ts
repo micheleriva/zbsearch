@@ -43,7 +43,15 @@ import type {
   TopKRequest,
   WhereCondition
 } from '../types.js'
-import { convertDistanceToMeters, setIntersection, sortTokenScores, yieldToEventLoop, uniqueTokens } from '../utils.js'
+import {
+  convertDistanceToMeters,
+  getOwnProperty,
+  setIntersection,
+  setOwnValue,
+  sortTokenScores,
+  yieldToEventLoop,
+  uniqueTokens
+} from '../utils.js'
 import { BM25 } from './algorithms.js'
 import { getInnerType, getVectorSize, isArrayType, isVectorType } from './defaults.js'
 import { levenshtein } from './levenshtein.js'
@@ -280,9 +288,9 @@ export function findWords(
     }
 
     // The arrays are only read by index, like the radix tree's postings
-    result[word] = (n === size ? ids : ids.subarray(0, n)) as unknown as InternalDocumentID[]
+    setOwnValue(result, word, n === size ? ids : ids.subarray(0, n))
     if (tfs) {
-      tfs[word] = n === size ? wordTfs! : wordTfs!.subarray(0, n)
+      setOwnValue(tfs, word, n === size ? wordTfs! : wordTfs!.subarray(0, n))
     }
   }
 
@@ -350,7 +358,7 @@ export function insertTokenScoreParameters(
   const resolvedInternalId = internalId ?? getInternalDocumentId(index.sharedInternalDocumentStore, id)
   const tf = tokenLength > 0 ? tokenFrequency / tokenLength : 0
 
-  index.frequencies[prop][resolvedInternalId]![token] = tf
+  setOwnValue(index.frequencies[prop][resolvedInternalId]!, token, tf)
 }
 
 export function insertRadixTokens(
@@ -371,7 +379,7 @@ export function insertRadixTokens(
     if (Object.hasOwn(frequencies, token)) {
       frequencies[token] += 1
     } else {
-      frequencies[token] = 1
+      setOwnValue(frequencies, token, 1)
       node.insert(token, internalId)
     }
   }
@@ -1355,7 +1363,7 @@ function expansionDemotion(
     return prefixExpansionDemotion(tokenDf > 0 ? tokenDf : undefined, stats.documentFrequency(prop, word), docsCount)
   }
 
-  return prefixExpansionDemotion(searchResult[token]?.length, searchResult[word]!.length, docsCount)
+  return prefixExpansionDemotion(getOwnProperty(searchResult, token)?.length, searchResult[word]!.length, docsCount)
 }
 
 function searchThresholdZero(
@@ -1722,7 +1730,7 @@ export function searchSuggestions(
       const words = Object.keys(searchResult)
       const tokenDocumentFrequency = stats
         ? stats.documentFrequency(prop, token) || undefined
-        : searchResult[token]?.length
+        : getOwnProperty(searchResult, token)?.length
 
       for (let j = 0; j < words.length; j++) {
         const word = words[j]
@@ -1803,35 +1811,31 @@ export function searchByWhereClause<T extends AnyZBSearch>(
   filters: Partial<WhereCondition<T['schema']>>,
   language: string | undefined
 ): Set<InternalDocumentID> {
-  // Handle logical operators
-  if ('and' in filters && filters.and && Array.isArray(filters.and)) {
-    const andFilters = filters.and
-    if (andFilters.length === 0) {
-      return new Set()
-    }
+  const { and: andFilters, or: orFilters, not: notFilter, ...propertyFilters } = filters as Record<string, any>
+  const logicalResults: Set<InternalDocumentID>[] = []
 
-    const results = andFilters.map((filter) => searchByWhereClause(index, tokenizer, filter, language))
-    return setIntersection(...results)
+  if (Array.isArray(andFilters)) {
+    logicalResults.push(
+      setIntersection(...andFilters.map((filter) => searchByWhereClause(index, tokenizer, filter, language)))
+    )
+  } else if ('and' in filters) {
+    propertyFilters.and = andFilters
   }
 
-  if ('or' in filters && filters.or && Array.isArray(filters.or)) {
-    const orFilters = filters.or
-    if (orFilters.length === 0) {
-      return new Set()
-    }
-
-    const union = searchByWhereClause(index, tokenizer, orFilters[0], language)
-    for (let i = 1; i < orFilters.length; i++) {
-      const result = searchByWhereClause(index, tokenizer, orFilters[i], language)
-      for (const id of result) {
+  if (Array.isArray(orFilters)) {
+    const union = new Set<InternalDocumentID>()
+    for (const filter of orFilters) {
+      for (const id of searchByWhereClause(index, tokenizer, filter, language)) {
         union.add(id)
       }
     }
-    return union
+    logicalResults.push(union)
+  } else if ('or' in filters) {
+    propertyFilters.or = orFilters
   }
 
-  if ('not' in filters && filters.not) {
-    const notResult = searchByWhereClause(index, tokenizer, filters.not, language)
+  if (notFilter) {
+    const notResult = searchByWhereClause(index, tokenizer, notFilter, language)
 
     // All the internal document IDs that are not in the negated result
     const result = new Set<InternalDocumentID>()
@@ -1841,7 +1845,18 @@ export function searchByWhereClause<T extends AnyZBSearch>(
         result.add(i)
       }
     }
-    return result
+    logicalResults.push(result)
+  } else if ('not' in filters) {
+    propertyFilters.not = notFilter
+  }
+
+  if (logicalResults.length > 0) {
+    if (Object.keys(propertyFilters).length > 0) {
+      logicalResults.push(
+        searchByWhereClause(index, tokenizer, propertyFilters as Partial<WhereCondition<T['schema']>>, language)
+      )
+    }
+    return setIntersection(...logicalResults)
   }
 
   // Handle regular property filters (existing logic)

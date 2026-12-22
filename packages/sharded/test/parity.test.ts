@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { remove } from 'zbsearch'
 import { openShardedDatabase, type ShardedSearchParams } from '../src/index.js'
 import { COLLECTIONS, DIMS, SCHEMA, corpusWords, makeCorpus, rng } from './corpus.js'
 import { expectParity, rankSharded, rankSingle, singleInstance, expectSameRanking } from './helpers.js'
@@ -141,6 +142,43 @@ describe('sharded search matches a single instance on the same data', () => {
     await expect(sharded.search({ term: 'a', exact: true, threshold: 0.5 })).rejects.toThrow(/threshold/)
     await expect(sharded.search({ term: 'a', properties: ['nope'] })).rejects.toThrow()
     await expect(sharded.search({ term: 'a', where: { nope: 'x' } })).rejects.toThrow()
+  })
+
+  it('combines filters with logical operators, and leaves removed documents out of `not`', async () => {
+    const single = await singleInstance(DOCS)
+    const sharded = await openShardedDatabase({ schema: SCHEMA, maxDocsPerShard: 48 })
+    await sharded.insertMultiple(docs())
+    for (const { id } of DOCS.filter((_, i) => i % 5 === 0)) {
+      remove(single, id)
+      await sharded.remove(id)
+    }
+
+    const or = [{ collection: { eq: 'law' } }, { year: { lt: 1995 } }]
+    const not = { collection: { eq: 'physics' } }
+    await expectParity(sharded, single, [
+      { where: { not }, limit: 700 },
+      { term: WORDS[0], where: { not } },
+      { where: { open: true, or }, limit: 700 },
+      { term: WORDS[0], where: { open: true, or, not, and: [{ page: { gte: 4 } }] } },
+      { where: { itemKey: 'ITEM12', or }, limit: 700 }
+    ])
+  })
+
+  it('applies the exact check of core to accented words and arrays', async () => {
+    const [first, second] = docs()
+    const sharded = await openShardedDatabase({ schema: SCHEMA })
+    await sharded.insertMultiple([
+      { ...first, text: 'un café noir', tags: ['Solo'] },
+      { ...second, text: 'deux cafés', tags: ['Solos'] }
+    ])
+
+    for (const params of [
+      { term: 'café', exact: true },
+      { term: 'Solo', exact: true },
+      { term: 'café noir', exact: true, threshold: 0 }
+    ]) {
+      expect((await sharded.search(params)).hits.map(({ id }) => id)).toEqual([first.id])
+    }
   })
 
   it('matches across every corpus word on a single-property query', async () => {

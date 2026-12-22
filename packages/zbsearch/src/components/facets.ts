@@ -10,6 +10,7 @@ import type {
   TokenScore
 } from '../types.js'
 import { createError } from '../errors.js'
+import { setOwnValue } from '../utils.js'
 import { assertPropertyIsStored } from './store.js'
 
 type FacetValue = string | boolean | number
@@ -213,7 +214,7 @@ function prepareFacet<T extends AnyZBSearch>(
       const finalize = () => {
         const values: Record<string, number> = {}
         for (const [key, counter] of counters) {
-          values[key] = counter.count
+          setOwnValue(values, key, counter.count)
         }
         const count = Object.keys(values).length
         if (sortingPredicate === undefined) {

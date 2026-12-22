@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-this-alias */
 import { syncBoundedLevenshtein } from '../components/levenshtein.js'
+import { setOwnValue } from '../utils.js'
 import { InternalDocumentID } from '../components/internal-document-id-store.js'
 import {
   clearPostings,
@@ -160,7 +161,7 @@ export class RadixNode {
           }
         }
 
-        output[w] = node.getDocumentsFromPostings(postings).slice()
+        setOwnValue(output, w, node.getDocumentsFromPostings(postings).slice())
       }
 
       const children = node.c
@@ -295,7 +296,7 @@ export class RadixNode {
       }
 
       if (node.e && rows[parentOffset + termLength] <= tolerance) {
-        output[node.w] = node.getDocumentsFromPostings(postings).slice()
+        setOwnValue(output, node.w, node.getDocumentsFromPostings(postings).slice())
       }
 
       for (const child of node.c.values()) {
@@ -424,7 +425,7 @@ export class RadixNode {
       }
 
       if (node.e && states[parentOffset + tolerance] & endBit) {
-        output[node.w] = node.getDocumentsFromPostings(postings).slice()
+        setOwnValue(output, node.w, node.getDocumentsFromPostings(postings).slice())
       }
 
       const children = node.c
@@ -701,7 +702,7 @@ export class RadixTree extends RadixNode {
       const list = this.postings.get(params.term)
       if (list !== undefined) {
         const output: FindResult = {}
-        output[params.term] = list.slice()
+        setOwnValue(output, params.term, list.slice())
         return output
       }
     }

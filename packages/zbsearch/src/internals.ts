@@ -21,6 +21,8 @@ export {
 } from './components/index.js'
 export type { CorpusStatistics } from './components/index.js'
 export { innerVectorSearch } from './methods/search-vector.js'
+export { createExactMatcher } from './components/exact-match.js'
+export { getWhereFiltersIDs } from './components/where-filters.js'
 export { setHitsVectors } from './components/store.js'
 export {
   innerFullTextSearch,

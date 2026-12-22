@@ -10,6 +10,7 @@ export {
   setUnion,
   setDifference
 } from './utils.js'
+export { searchLogicalFilters } from './components/logical-filters.js'
 export { normalizeToken } from './components/tokenizer/index.js'
 export { inferSchemaFromDocument } from './components/inference.js'
 export { BM25 } from './components/algorithms.js'

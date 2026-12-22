@@ -14,6 +14,7 @@ import type {
   BM25Params
 } from 'zbsearch'
 import { index as Index, internalDocumentIDStore } from 'zbsearch/components'
+import { searchLogicalFilters } from 'zbsearch/internals'
 import {
   PT15IndexStore,
   insertString,
@@ -40,8 +41,9 @@ export function pluginPT15(): ZBSearchPluginSync {
 function createComponents(schema: AnySchema): Partial<ObjectComponents<any, any, any, any>> {
   return {
     index: {
-      create: function create() {
+      create: function create(_: AnyZBSearch, sharedInternalDocumentStore: InternalDocumentIDStore) {
         const indexDatastore: PT15IndexStore = {
+          sharedInternalDocumentStore,
           indexes: {},
           vectorIndexes: {},
           searchableProperties: [],
@@ -215,17 +217,15 @@ function createComponents(schema: AnySchema): Partial<ObjectComponents<any, any,
         filters: Partial<WhereCondition<T['schema']>>,
         language: string | undefined
       ) {
-        const stringFiltersList = Object.entries(filters).filter(
-          ([propName]) => index.indexes[propName].type === 'Position'
-        )
+        return searchLogicalFilters(filters, index.sharedInternalDocumentStore, (properties) => {
+          // PT15 doen't support string filters.
+          // this plugin doesn't distringuish between prefix and exact match.
+          if (Object.keys(properties).some((propName) => index.indexes[propName]?.type === 'Position')) {
+            throw new Error('String filters are not supported')
+          }
 
-        // PT15 doen't support string filters.
-        // this plugin doesn't distringuish between prefix and exact match.
-        if (stringFiltersList.length !== 0) {
-          throw new Error('String filters are not supported')
-        }
-
-        return Index.searchByWhereClause(index as Index.Index, tokenizer, filters, language)
+          return Index.searchByWhereClause(index as Index.Index, tokenizer, properties, language)
+        })
       },
       getSearchableProperties: function getSearchableProperties(index: PT15IndexStore): string[] {
         return index.searchableProperties

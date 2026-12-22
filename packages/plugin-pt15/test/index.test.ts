@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { create, insertMultiple, load, remove, save, search } from 'zbsearch'
+import { describe, expect, it } from 'vitest'
+import { type AnyZBSearch, create, insertMultiple, load, remove, save, search } from 'zbsearch'
 import { pluginPT15 } from '../src/index.js'
 import { get_position } from '../src/algorithm.js'
 
@@ -186,4 +186,66 @@ it('matches accented content when the query is typed without accents', async () 
     expect(result.count, `"${term}" finds the crème brûlée document`).toBe(1)
     expect(result.hits[0].id).toBe('2')
   }
+})
+
+describe('logical filters', () => {
+  const schema = { name: 'string', age: 'number', cool: 'boolean' } as const
+  const docs = [
+    { id: '1', name: 'foo one', age: 10, cool: true },
+    { id: '2', name: 'foo two', age: 20, cool: false },
+    { id: '3', name: 'bar three', age: 30, cool: true }
+  ]
+
+  function createDbs() {
+    const db = create({ schema, plugins: [pluginPT15()] })
+    insertMultiple(db, structuredClone(docs))
+    const loaded = create({ schema, plugins: [pluginPT15()] })
+    load(loaded, JSON.parse(JSON.stringify(save(db))))
+    return [db, loaded]
+  }
+
+  function ids(db: AnyZBSearch, where: object, term = ''): string[] {
+    const { hits } = search(db, { term, where } as any) as { hits: { id: string }[] }
+    return hits.map(({ id }) => id).sort()
+  }
+
+  it.each([
+    [{ and: [{ age: { gt: 10 } }, { cool: true }] }, ['3']],
+    [{ or: [{ age: { eq: 10 } }, { age: { eq: 30 } }] }, ['1', '3']],
+    [{ not: { age: { eq: 10 } } }, ['2', '3']],
+    [{ or: [{ and: [{ age: { lt: 30 } }, { not: { cool: true } }] }, { age: { gte: 30 } }] }, ['2', '3']],
+    [{ cool: true, or: [{ age: { eq: 10 } }, { age: { eq: 20 } }] }, ['1']],
+    [{ or: [{ cool: true, not: { age: { eq: 10 } } }] }, ['3']],
+    [{ and: [] }, []],
+    [{ or: [] }, []]
+  ])('supports %j', (where, expected) => {
+    for (const db of createDbs()) {
+      expect(ids(db, where)).toEqual(expected)
+    }
+  })
+
+  it('applies them to a term search', () => {
+    for (const db of createDbs()) {
+      expect(ids(db, { not: { age: { eq: 10 } } }, 'foo')).toEqual(['2'])
+    }
+  })
+
+  it('leaves removed documents out of `not`', () => {
+    for (const db of createDbs()) {
+      remove(db, '2')
+      expect(ids(db, { not: { age: { eq: 10 } } })).toEqual(['3'])
+      expect((search(db, { where: { not: { age: { eq: 10 } } } } as any) as any).count).toBe(1)
+    }
+  })
+
+  it('refuses an unknown property', () => {
+    const [db] = createDbs()
+    expect(() => ids(db, { nope: 1 })).toThrow('Unknown filter property "nope"')
+    expect(() => ids(db, { not: { nope: 1 } })).toThrow('Unknown filter property "nope"')
+  })
+
+  it('refuses nested string filters', () => {
+    const [db] = createDbs()
+    expect(() => ids(db, { or: [{ cool: true }, { name: 'foo' }] })).toThrow('String filters are not supported')
+  })
 })

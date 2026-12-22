@@ -5,6 +5,7 @@ import { getVectorSize, index as Index, internalDocumentIDStore, isVectorType } 
 type InternalDocumentID = internalDocumentIDStore.InternalDocumentID
 
 export interface QPSIndex extends AnyIndexStore {
+  sharedInternalDocumentStore: internalDocumentIDStore.InternalDocumentIDStore
   indexes: Record<string, Index.Tree>
   searchableProperties: string[]
   searchablePropertiesWithTypes: Record<string, SearchableType>
@@ -102,9 +103,7 @@ export function insertString(
 
   let quantumIndex = 0
   let tokenNumber = 0
-  // A token repeated across sentences gets one posting: the per-sentence occurrences are tracked
-  // in `tokenQuantums`, and a second posting would score the document twice and outlive its removal.
-  const posted = new Set<string>()
+  const tokenQuantums = stats.tokenQuantums[internalId]
   for (const sentence of sentences) {
     const tokens = uniqueTokens(tokenizer.tokenize(sentence, language, prop))
 
@@ -117,15 +116,11 @@ export function insertString(
 
       const tokenBitIndex = Math.min(quantumIndex, 20)
 
-      stats.tokenQuantums[internalId][token] = calculateTokenQuantum(
-        stats.tokenQuantums[internalId][token],
-        tokenBitIndex
-      )
-
-      if (!posted.has(token)) {
-        posted.add(token)
+      if (!Object.hasOwn(tokenQuantums, token)) {
         radixTree.insert(token, internalId)
       }
+
+      tokenQuantums[token] = calculateTokenQuantum(tokenQuantums[token], tokenBitIndex)
     }
 
     // Don't increment the quantum index if the sentence is too short
@@ -134,7 +129,7 @@ export function insertString(
     }
   }
 
-  stats.tokensLength.set(internalId, tokenNumber)
+  stats.tokensLength.set(internalId, (stats.tokensLength.get(internalId) ?? 0) + tokenNumber)
 }
 
 export function searchString(prop: {

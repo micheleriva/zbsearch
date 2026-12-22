@@ -239,7 +239,12 @@ export async function handleRequest(ctx: RouterContext, req: HttpRequest): Promi
       const meta = await rebuildIndex(ctx.storage, rebuildMatch.indexId!, {
         walCoordinator: ctx.walCoordinator
       })
-      return json(202, { status: 'rebuilt', indexId: meta.id, liveVersion: meta.liveVersion })
+      return json(202, {
+        status: 'rebuilt',
+        indexId: meta.id,
+        liveVersion: meta.liveVersion,
+        ...(meta.skippedDocuments ? { skippedDocuments: meta.skippedDocuments } : {})
+      })
     }
 
     const searchMatch = matchPath(req.pathname, '/v1/indexes/:indexId/search')

@@ -26,7 +26,15 @@ import {
 } from './shard-group.js'
 import { isShardGroupMeta, shardIndexId } from './shards.js'
 import type { ObjectStorage, ShardCache } from './storage.js'
-import type { BufferedWriteResponse, BufferOp, IndexMeta, IndexSettings, IndexStatusResponse } from './types.js'
+import type {
+  BufferedWriteResponse,
+  BufferOp,
+  IndexMeta,
+  IndexSettings,
+  IndexStatusResponse,
+  RebuildResult
+} from './types.js'
+import { assertValidDocument, dropInvalidOps } from './validation.js'
 
 export interface CreateIndexInput {
   name: string
@@ -250,6 +258,7 @@ export async function bufferUpsert(
   options: BufferedWriteOptions = {}
 ): Promise<BufferedWriteResponse> {
   const meta = await getIndexMeta(storage, indexId)
+  assertValidDocument(meta, docId, doc)
 
   if (isShardGroupMeta(meta)) {
     return bufferUpsertSharded(storage, meta, docId, doc, options)
@@ -292,7 +301,7 @@ export async function importDocuments(
     inferSchema: meta.settings.inferSchema,
     store: SNAPSHOT_STORE
   })
-  const rows = documents.map(({ id, doc }) => ({ id, ...doc }))
+  const rows = documents.map(({ id, doc }) => ({ ...doc, id }))
   if (rows.length > 0) {
     insertMultiple(db, rows as any)
   }
@@ -328,6 +337,14 @@ export async function bufferBatch(
   options: BufferedWriteOptions = {}
 ): Promise<BufferedWriteResponse> {
   const meta = await getIndexMeta(storage, indexId)
+
+  // Before splitting by shard, so that a refused batch is not partially written
+  for (const operation of operations) {
+    if (operation.op === 'upsert') {
+      assertValidDocument(meta, operation.id, operation.doc)
+    }
+  }
+
   if (isShardGroupMeta(meta)) {
     return bufferBatchSharded(storage, meta, operations, options)
   }
@@ -450,7 +467,7 @@ async function loadSearchableDb(
   meta: IndexMeta,
   cache: ShardCache
 ): Promise<{ db: AnyZBSearch; includesBuffer: boolean } | null> {
-  const bufferOps = await readPendingBufferOps(storage, meta)
+  const { ops: bufferOps } = dropInvalidOps(meta, await readPendingBufferOps(storage, meta))
 
   if (!meta.liveVersion && bufferOps.length === 0) {
     return null
@@ -476,7 +493,7 @@ async function loadSearchableDb(
     inferSchema: meta.settings.inferSchema,
     store: SNAPSHOT_STORE
   })
-  const documents = [...merged.entries()].map(([id, doc]) => ({ id, ...doc }))
+  const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
   if (documents.length > 0) {
     insertMultiple(db, documents as any)
   }
@@ -546,7 +563,7 @@ export async function rebuildIndex(
   storage: ObjectStorage,
   indexId: string,
   options: RebuildOptions = {}
-): Promise<IndexMeta> {
+): Promise<RebuildResult> {
   const groupMeta = await getIndexMeta(storage, indexId)
 
   if (isShardGroupMeta(groupMeta)) {
@@ -575,7 +592,7 @@ async function runRebuild(
   storage: ObjectStorage,
   indexId: string,
   coordinator: WalCoordinator | undefined
-): Promise<IndexMeta> {
+): Promise<RebuildResult> {
   const meta = await getIndexMeta(storage, indexId)
   if (
     !coordinator &&
@@ -597,9 +614,10 @@ async function runRebuild(
       set: async () => {},
       delete: async () => {}
     })
-    const { ops: bufferOps, frozenSegmentKeys } = coordinator
+    const { ops: frozenOps, frozenSegmentKeys } = coordinator
       ? await coordinator.freezeForRebuild(indexId)
       : await freezeBufferForRebuild(storage, indexId)
+    const { ops: bufferOps, skipped } = dropInvalidOps(meta, frozenOps)
     const merged = applyBufferOps(baseDocs, bufferOps)
 
     const db = create({
@@ -608,7 +626,7 @@ async function runRebuild(
       inferSchema: meta.settings.inferSchema,
       store: SNAPSHOT_STORE
     })
-    const documents = [...merged.entries()].map(([id, doc]) => ({ id, ...doc }))
+    const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
     if (documents.length > 0) {
       insertMultiple(db, documents as any)
     }
@@ -620,14 +638,21 @@ async function runRebuild(
     })
 
     const lastRebuildAt = new Date().toISOString()
+    const report = skipped.length > 0 ? { skippedDocuments: skipped } : {}
+
+    // Background rebuilds have no caller to report to
+    for (const { id, reason } of skipped) {
+      console.warn(`Rebuild of index ${indexId} skipped document "${id}": ${reason}`)
+    }
 
     if (coordinator) {
-      return await coordinator.finalizeAfterRebuild(indexId, frozenSegmentKeys, {
+      const finalized = await coordinator.finalizeAfterRebuild(indexId, frozenSegmentKeys, {
         version,
         documents: documents.length,
         indexSizeBytes: snapshotBytes.byteLength,
         lastRebuildAt
       })
+      return { ...finalized, ...report }
     }
 
     const head = await finalizeBufferAfterRebuild(storage, indexId, frozenSegmentKeys)
@@ -642,7 +667,7 @@ async function runRebuild(
     meta.lastAppliedOffset = null
     await saveIndexMeta(storage, meta)
 
-    return meta
+    return { ...meta, ...report }
   } catch (err) {
     const failed = await getIndexMeta(storage, indexId).catch(() => meta)
     failed.buildingVersion = null

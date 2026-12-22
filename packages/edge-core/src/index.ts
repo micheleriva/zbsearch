@@ -12,9 +12,11 @@ export type {
   IndexSettings,
   IndexStatus,
   IndexStatusResponse,
+  RebuildResult,
   Registry,
   ShardStatusSummary,
-  ShardWriteResult
+  ShardWriteResult,
+  SkippedDocument
 } from './types.js'
 export type { WalAppendResult, WalCoordinator, WalFreezeResult, WalRebuildResult } from './coordinator.js'
 export {

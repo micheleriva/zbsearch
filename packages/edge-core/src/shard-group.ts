@@ -8,8 +8,10 @@ import type {
   IndexMeta,
   IndexStatus,
   IndexStatusResponse,
+  RebuildResult,
   ShardStatusSummary,
-  ShardWriteResult
+  ShardWriteResult,
+  SkippedDocument
 } from './types.js'
 import {
   bufferBatch,
@@ -265,14 +267,17 @@ export async function rebuildShardGroup(
   storage: ObjectStorage,
   group: IndexMeta,
   options: RebuildOptions = {}
-): Promise<IndexMeta> {
+): Promise<RebuildResult> {
+  const skippedDocuments: SkippedDocument[] = []
+
   // Serial on purpose: parallel shard rebuilds in one invocation exceed the
   // 128MB Worker memory limit once shards grow past a few thousand docs.
   for (const shardId of shardIndexIds(group.id, shardCountOf(group))) {
-    await rebuildIndex(storage, shardId, options)
+    const result = await rebuildIndex(storage, shardId, options)
+    skippedDocuments.push(...(result.skippedDocuments ?? []))
   }
 
-  return group
+  return skippedDocuments.length > 0 ? { ...group, skippedDocuments } : group
 }
 
 export async function maybeScheduleRebuildSharded(

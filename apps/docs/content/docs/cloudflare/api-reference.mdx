@@ -49,7 +49,7 @@ All `/v1/*` routes below require auth when a key is set.
 
 | HTTP status | Code | Typical cause |
 | --- | --- | --- |
-| `400` | `BAD_REQUEST` | Invalid input, duplicate index |
+| `400` | `BAD_REQUEST` | Invalid input, document that does not match the schema, duplicate index |
 | `401` | `UNAUTHORIZED` | Missing or invalid API key |
 | `403` | `FORBIDDEN` | Write attempted with only a read key configured |
 | `404` | `NOT_FOUND` | Index or route not found, no snapshot yet |
@@ -199,7 +199,7 @@ For large catalogs, prefer the [bulk `import` CLI](/docs/cloudflare/indexing-and
 
 ### `PUT /v1/indexes/:indexId/documents/:docId`
 
-Upsert a document by ID. The request body is the document fields (matching your schema).
+Upsert a document by ID. The request body is the document fields. A document that does not match the declared schema is refused with `400`. The ID in the URL always wins over an `id` in the body.
 
 ```bash
 curl -X PUT "$WORKER_URL/v1/indexes/products/documents/sku-42" \
@@ -257,6 +257,8 @@ Apply multiple operations in one request. All operations are written to a **sing
 ```
 
 **Response `202`:** Buffered write response for the batch (`changeId`, `bufferedAt`, updated `indexStatus`).
+
+**Response `400`:** At least one document does not match the declared schema. None of the operations are applied.
 
 On a **sharded index**, each operation is routed to its owning shard (per document id). The response keeps the top-level shape - `changeId`/`bufferedAt` are a group-level batch id/timestamp - and adds a `shards[]` array with the per-shard results:
 
@@ -376,6 +378,8 @@ Merge pending WAL operations into a new immutable snapshot and promote it to `li
   "liveVersion": "2026-07-10T12-05-00-000Z-71d0e4f8"
 }
 ```
+
+If the WAL holds documents that do not match the declared schema (written before writes were validated), the rebuild skips them, keeps their previous version, and lists them in `skippedDocuments` as `{ indexId, id, reason }`.
 
 Rebuild runs synchronously in the Worker request. For large indexes, use an [external builder](/docs/cloudflare/production).
 

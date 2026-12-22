@@ -226,6 +226,43 @@ describe('worker with INDEX_COORDINATOR', () => {
     assert.equal(meta.pendingOps, 0)
   })
 
+  it('tracks the inferred types through the coordinator', async () => {
+    const env = makeCoordinatedEnv()
+    const storage = storageOf(bucketOf(env))
+    const send = (method: string, path: string, body: unknown) =>
+      fetchWorker(`/v1/indexes${path}`, env, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+
+    await send('POST', '', { name: 'inferred' })
+    assert.equal((await send('PUT', '/inferred/documents/1', { title: 'ok' })).status, 202)
+    assert.equal((await send('PUT', '/inferred/documents/2', { title: 5 })).status, 400)
+
+    const walCoordinator = createWalCoordinator(env.INDEX_COORDINATOR)!
+    await rebuildIndex(storage, 'inferred', { walCoordinator })
+    assert.equal((await send('PUT', '/inferred/documents/2', { title: 5 })).status, 400)
+    assert.deepEqual((await getIndexMeta(storage, 'inferred')).inferredSchema, { title: 'string' })
+  })
+
+  it('keeps an index searchable when conflicting writes race', async () => {
+    const env = makeCoordinatedEnv()
+    const storage = storageOf(bucketOf(env))
+    await createIndex(storage, { name: 'race' })
+    const walCoordinator = createWalCoordinator(env.INDEX_COORDINATOR)!
+
+    await walCoordinator.appendOps('race', [{ op: 'upsert', id: 'a', ts: 't1', doc: { title: 'ok' } }])
+    await walCoordinator.appendOps('race', [{ op: 'upsert', id: 'b', ts: 't2', doc: { title: 5 } }])
+
+    const { skippedDocuments, documents } = await rebuildIndex(storage, 'race', { walCoordinator })
+    assert.deepEqual(
+      skippedDocuments!.map(({ id }) => id),
+      ['b']
+    )
+    assert.equal(documents, 1)
+  })
+
   it('skips a second rebuild while the coordinator lock is held', async () => {
     const env = makeCoordinatedEnv()
     const bucket = bucketOf(env)

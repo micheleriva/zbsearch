@@ -1454,9 +1454,7 @@ export class ShardedDatabase {
       try {
         const db = shard.db!
         const seqs = this.localSeqs(shard)
-        const whereIds = where
-          ? db.index.searchByWhereClause(db.data.index, db.tokenizer, where as never, language)
-          : undefined
+        const whereIds = where ? internals.getWhereFiltersIDs(db, where as never, language) : undefined
 
         let textEntries: Entry[] = []
         let fullIds: Set<number> | undefined
@@ -1811,29 +1809,17 @@ function docsWithEveryToken(
   return result ?? new Set()
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 /** Core's exact check: some searched property contains every whitespace-separated term as a whole word, case-sensitively. */
 function exactMatch(db: AnyZBSearch, local: number, props: string[], term: string): boolean {
   const doc = db.documentsStore.get(db.data.docs, local)
   if (!doc) return false
-  const regexes = term
-    .trim()
-    .split(/\s+/)
-    .map((word) => new RegExp(`\\b${escapeRegex(word)}\\b`))
+  const matchesExactly = internals.createExactMatcher(term)
   // As core: properties excluded from the documents store cannot be checked, and keep the document.
   const excluded = (db as { store?: { exclude: string[] } }).store?.exclude ?? []
   const isExcluded = (prop: string) => excluded.some((path) => prop === path || prop.startsWith(`${path}.`))
   const verifiable = props.filter((prop) => !isExcluded(prop))
   const values = db.getDocumentProperties(doc, verifiable) as Record<string, unknown>
-  return (
-    verifiable.some((prop) => {
-      const value = values[prop]
-      return typeof value === 'string' && regexes.every((regex) => regex.test(value))
-    }) || verifiable.length < props.length
-  )
+  return verifiable.some((prop) => matchesExactly(values[prop])) || verifiable.length < props.length
 }
 
 /** Core's threshold rule: every full match plus the best ceil(partials × threshold) partial matches, or everything when nothing fully matches. */

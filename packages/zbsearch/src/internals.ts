@@ -12,6 +12,7 @@ export {
 } from './utils.js'
 export { searchLogicalFilters } from './components/logical-filters.js'
 export { normalizeToken } from './components/tokenizer/index.js'
+export { inferSchemaFromDocument } from './components/inference.js'
 export { BM25 } from './components/algorithms.js'
 export {
   bm25Idf,
@@ -22,6 +23,8 @@ export {
 } from './components/index.js'
 export type { CorpusStatistics } from './components/index.js'
 export { innerVectorSearch } from './methods/search-vector.js'
+export { createExactMatcher } from './components/exact-match.js'
+export { getWhereFiltersIDs } from './components/where-filters.js'
 export { setHitsVectors } from './components/store.js'
 export {
   innerFullTextSearch,

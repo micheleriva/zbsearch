@@ -275,18 +275,25 @@ export class ShardSummary {
     schema: Record<string, FieldInfo>,
     tokenize: (value: string, prop: string) => string[]
   ): boolean {
-    // Same precedence as core's searchByWhereClause: and, or, not, then properties.
-    if ('and' in where && Array.isArray(where.and)) {
-      return where.and.every((clause) => this.mayMatchWhere(clause as Record<string, unknown>, schema, tokenize))
+    // Same rule as core's searchByWhereClause: every key has to match, and `not` cannot prune.
+    const mayMatch = (clause: unknown) => this.mayMatchWhere(clause as Record<string, unknown>, schema, tokenize)
+    const { and, or, not, ...properties } = where
+
+    if (Array.isArray(and)) {
+      if (!and.every(mayMatch)) return false
+    } else if ('and' in where) {
+      properties.and = and
     }
-    if ('or' in where && Array.isArray(where.or)) {
-      return where.or.some((clause) => this.mayMatchWhere(clause as Record<string, unknown>, schema, tokenize))
+    if (Array.isArray(or)) {
+      if (!or.some(mayMatch)) return false
+    } else if ('or' in where) {
+      properties.or = or
     }
-    if ('not' in where && where.not) {
-      return true
+    if (!not && 'not' in where) {
+      properties.not = not
     }
 
-    for (const [prop, operation] of Object.entries(where)) {
+    for (const [prop, operation] of Object.entries(properties)) {
       const info = schema[prop]
       if (info && !this.mayMatchField(prop, info, operation, tokenize)) {
         return false

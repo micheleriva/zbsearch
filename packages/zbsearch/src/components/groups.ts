@@ -8,31 +8,16 @@ import type {
   Reduce,
   Result,
   ScalarSearchableValue,
-  SearchableType,
   TokenScore,
   TypedDocument
 } from '../types.js'
 import { getDocumentIdFromInternalId } from './internal-document-id-store.js'
 import { assertPropertyIsStored } from './store.js'
-import { Point } from '../trees/bkd.js'
-
-interface PropertyGroup {
-  property: string
-  perValue: Record<
-    string,
-    {
-      indexes: number[]
-      count: number
-    }
-  >
-}
 
 interface Group {
   values: ScalarSearchableValue[]
   indexes: number[]
 }
-
-type GroupableType = Exclude<SearchableType, Point>
 
 const DEFAULT_REDUCE: Reduce<Result<AnyDocument>[]> = {
   reducer: (_, acc, res, index) => {
@@ -66,57 +51,35 @@ export function getGroups<T extends AnyZBSearch, ResultDocument = TypedDocument<
 
   const allIDs = results.map(([id]) => getDocumentIdFromInternalId(zbsearch.internalDocumentIDStore, id))
 
-  // allDocs is already sorted by the sortBy algorithm
-  // We leverage on that to limit the number of documents returned
   const allDocs = zbsearch.documentsStore.getMultiple(zbsearch.data.docs, allIDs)
   const allDocsLength = allDocs.length
 
-  const returnedCount = groupBy.maxResult || Number.MAX_SAFE_INTEGER
-
-  const listOfValues: ScalarSearchableValue[][] = []
-
-  // We want to understand which documents have which values
-  // and group them by the property and values
-  const g: Record<string, PropertyGroup> = {}
+  // For each property, the indexes of the documents that have each value, in the original order
+  const indexesByValue: Map<ScalarSearchableValue, number[]>[] = []
   for (let i = 0; i < propertiesLength; i++) {
     const groupByKey = properties[i]
-    const group: PropertyGroup = {
-      property: groupByKey,
-      perValue: {}
-    }
+    const perValue = new Map<ScalarSearchableValue, number[]>()
 
-    const values: Set<ScalarSearchableValue> = new Set()
     for (let j = 0; j < allDocsLength; j++) {
-      const doc = allDocs[j]
-
-      const value = getNested<ScalarSearchableValue>(doc as object, groupByKey)
+      const value = getNested<ScalarSearchableValue>(allDocs[j] as object, groupByKey)
       // we don't want to consider undefined values
       if (typeof value === 'undefined') {
         continue
       }
-      const keyValue = typeof value !== 'boolean' ? value : '' + value
-      const perValue = group.perValue[keyValue as GroupableType] ?? {
-        indexes: [],
-        count: 0
+
+      const indexes = perValue.get(value)
+      if (indexes) {
+        indexes.push(j)
+      } else {
+        perValue.set(value, [j])
       }
-      if (perValue.count >= returnedCount) {
-        // We stop early because for this value we react the limit
-        continue
-      }
-
-      // We use the index to keep track of the original order
-      perValue.indexes.push(j)
-      perValue.count++
-
-      group.perValue[keyValue as GroupableType] = perValue
-
-      values.add(value)
     }
 
-    listOfValues.push(Array.from(values))
-
-    g[groupByKey] = group
+    indexesByValue.push(perValue)
   }
+
+  const listOfValues = indexesByValue.map((perValue) => Array.from(perValue.keys()))
+  const returnedCount = groupBy.maxResult || Number.MAX_SAFE_INTEGER
 
   const combinations = calculateCombination(listOfValues)
   const combinationsLength = combinations.length
@@ -133,12 +96,14 @@ export function getGroups<T extends AnyZBSearch, ResultDocument = TypedDocument<
     const indexes: number[][] = []
     for (let j = 0; j < combinationLength; j++) {
       const value = combination[j]
-      const property = properties[j]
-      indexes.push(g[property].perValue[(typeof value !== 'boolean' ? value : '' + value) as GroupableType].indexes)
+      indexes.push(indexesByValue[j].get(value)!)
       group.values.push(value)
     }
-    // We leverage on the index to sort the results by the original order
-    group.indexes = intersect(indexes).sort((a, b) => a - b)
+    // We leverage on the index to sort the results by the original order,
+    // which is already sorted by the sortBy algorithm: the first ones are the ones to return
+    group.indexes = intersect(indexes)
+      .sort((a, b) => a - b)
+      .slice(0, returnedCount)
 
     // don't generate empty groups
     if (group.indexes.length === 0) {

@@ -1,5 +1,5 @@
 import type { AnyZBSearch, TokenScore } from '../types.js'
-import { getInternalDocumentId, type InternalDocumentID } from './internal-document-id-store.js'
+import { findInternalDocumentId, type InternalDocumentID } from './internal-document-id-store.js'
 import type { PinningStore } from './pinning.js'
 import { getMatchingRules } from './pinning.js'
 
@@ -35,7 +35,7 @@ export function applyPinningRules<T extends AnyZBSearch>(
   const positionsTaken = new Set<number>() // Track which positions are already claimed
 
   for (const promotion of allPromotions) {
-    const internalId = getInternalDocumentId(zbsearch.internalDocumentIDStore, promotion.doc_id)
+    const internalId = findInternalDocumentId(zbsearch.internalDocumentIDStore, promotion.doc_id)
 
     // Skip if document doesn't exist in the database or if this position is already taken
     if (internalId === undefined) {

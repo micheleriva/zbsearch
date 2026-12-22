@@ -33,6 +33,17 @@ export function insert<T extends AnyZBSearch>(
   skipHooks?: boolean,
   options?: InsertOptions
 ): string | Promise<string> {
+  return insertWithId(zbsearch, doc, undefined, language, skipHooks, options)
+}
+
+export function insertWithId<T extends AnyZBSearch>(
+  zbsearch: T,
+  doc: PartialSchemaDeep<TypedDocument<T>>,
+  resolvedId: string | undefined,
+  language?: string,
+  skipHooks?: boolean,
+  options?: InsertOptions
+): string | Promise<string> {
   inferSchemaFromDocument(zbsearch, doc as AnyDocument)
 
   const errorProperty = zbsearch.validateSchema(doc, zbsearch.schema)
@@ -48,10 +59,10 @@ export function insert<T extends AnyZBSearch>(
     isAsyncFunction(zbsearch.index.afterInsert)
 
   if (asyncNeeded) {
-    return innerInsertAsync(zbsearch, doc, language, skipHooks, options)
+    return innerInsertAsync(zbsearch, doc, resolvedId, language, skipHooks, options)
   }
 
-  return innerInsertSync(zbsearch, doc, language, skipHooks, options)
+  return innerInsertSync(zbsearch, doc, resolvedId, language, skipHooks, options)
 }
 
 const ENUM_TYPE = new Set(['enum', 'enum[]'])
@@ -60,12 +71,13 @@ const STRING_NUMBER_TYPE = new Set(['string', 'number'])
 async function innerInsertAsync<T extends AnyZBSearch>(
   zbsearch: T,
   doc: PartialSchemaDeep<TypedDocument<T>>,
+  resolvedId: string | undefined,
   language?: string,
   skipHooks?: boolean,
   options?: InsertOptions
 ): Promise<string> {
   const { index, docs } = zbsearch.data
-  const id = zbsearch.getDocumentIndexId(doc)
+  const id = resolvedId ?? zbsearch.getDocumentIndexId(doc)
 
   if (typeof id !== 'string') {
     throw createError('DOCUMENT_ID_MUST_BE_STRING', typeof id)
@@ -138,12 +150,13 @@ function getInsertMetadata<T extends AnyZBSearch>(zbsearch: T) {
 function innerInsertSync<T extends AnyZBSearch>(
   zbsearch: T,
   doc: PartialSchemaDeep<TypedDocument<T>>,
+  resolvedId: string | undefined,
   language?: string,
   skipHooks?: boolean,
   options?: InsertOptions
 ): string {
   const { index: _index, docs } = zbsearch.data
-  const id = zbsearch.getDocumentIndexId(doc)
+  const id = resolvedId ?? zbsearch.getDocumentIndexId(doc)
 
   if (typeof id !== 'string') {
     throw createError('DOCUMENT_ID_MUST_BE_STRING', typeof id)

@@ -382,18 +382,7 @@ export function insertMultiple<T extends AnyZBSearch>(
   skipHooks?: boolean,
   timeout?: number
 ): Promise<string[]> | string[] {
-  const asyncNeeded =
-    isAsyncFunction(zbsearch.afterInsertMultiple) ||
-    isAsyncFunction(zbsearch.beforeInsertMultiple) ||
-    isAsyncFunction(zbsearch.index.beforeInsert) ||
-    isAsyncFunction(zbsearch.index.insert) ||
-    isAsyncFunction(zbsearch.index.afterInsert)
-
-  if (asyncNeeded) {
-    return innerInsertMultipleAsync(zbsearch, docs, batchSize, language, skipHooks, timeout)
-  }
-
-  return innerInsertMultipleSync(zbsearch, docs, batchSize, language, skipHooks, timeout)
+  return innerInsertMultiple(zbsearch, docs, batchSize, language, skipHooks, timeout)
 }
 
 async function innerInsertMultipleAsync<T extends AnyZBSearch>(
@@ -404,6 +393,10 @@ async function innerInsertMultipleAsync<T extends AnyZBSearch>(
   skipHooks?: boolean,
   timeout: number = 0
 ): Promise<string[]> {
+  if (!skipHooks) {
+    await runMultipleHook(zbsearch.beforeInsertMultiple, zbsearch, docs as TypedDocument<T>[])
+  }
+
   const ids: string[] = []
 
   const processNextBatch = async (startIndex: number): Promise<number> => {
@@ -518,6 +511,10 @@ function innerInsertMultipleSync<T extends AnyZBSearch>(
   skipHooks?: boolean,
   timeout: number = 0
 ): string[] {
+  if (!skipHooks && zbsearch.beforeInsertMultiple?.length) {
+    runMultipleHook(zbsearch.beforeInsertMultiple, zbsearch, docs as TypedDocument<T>[])
+  }
+
   const ids: string[] = []
   let i = 0
 
@@ -565,7 +562,10 @@ export function innerInsertMultiple<T extends AnyZBSearch>(
   skipHooks?: boolean,
   timeout?: number
 ): Promise<string[]> | string[] {
-  const asyncNeeded = needsAsyncInsert(zbsearch)
+  const asyncNeeded =
+    needsAsyncInsert(zbsearch) ||
+    isAsyncFunction(zbsearch.beforeInsertMultiple) ||
+    isAsyncFunction(zbsearch.afterInsertMultiple)
 
   if (asyncNeeded) {
     return innerInsertMultipleAsync(zbsearch, docs, batchSize, language, skipHooks, timeout)
@@ -605,6 +605,10 @@ export async function insertMultipleAsync<T extends AnyZBSearch>(
 
   if (!Number.isInteger(batchSize) || batchSize < 1) {
     throw createError('INVALID_BATCH_SIZE', batchSize)
+  }
+
+  if (!skipHooks && zbsearch.beforeInsertMultiple?.length) {
+    await runMultipleHook(zbsearch.beforeInsertMultiple, zbsearch, docs as TypedDocument<T>[])
   }
 
   const asyncNeeded = needsAsyncInsert(zbsearch)

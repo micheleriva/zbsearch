@@ -157,6 +157,7 @@ describe('plugin', () => {
       '[Logger] afterInsert - {"id":"1","name":"John Doe"}',
       '[Logger] beforeSearch: {"term":"john"}',
       '[Logger] afterSearch: {"term":"john"} - undefined',
+      '[Logger] beforeInsertMultiple: [{"id":"2","name":"Jane Doe"},{"id":"3","name":"Jim Doe"}]',
       '[Logger] beforeInsert - {"id":"2","name":"Jane Doe"}',
       '[Logger] afterInsert - {"id":"2","name":"Jane Doe"}',
       '[Logger] beforeInsert - {"id":"3","name":"Jim Doe"}',
@@ -174,6 +175,7 @@ describe('plugin', () => {
       '[Logger] beforeRemove',
       '[Logger] afterRemove',
       '[Logger] afterRemoveMultiple',
+      '[Logger] beforeInsertMultiple: [{"id":"4","name":"Foo Bar"},{"id":"5","name":"Bar Baz"}]',
       '[Logger] beforeInsert - {"id":"4","name":"Foo Bar"}',
       '[Logger] afterInsert - {"id":"4","name":"Foo Bar"}',
       '[Logger] beforeInsert - {"id":"5","name":"Bar Baz"}',
@@ -186,6 +188,7 @@ describe('plugin', () => {
       '[Logger] beforeRemove',
       '[Logger] afterRemove',
       '[Logger] afterRemoveMultiple',
+      '[Logger] beforeInsertMultiple: [{"name":"Foo Bar Baz"},{"name":"Bar Baz Foo"}]',
       '[Logger] beforeInsert - {"name":"Foo Bar Baz"}',
       '[Logger] afterInsert - {"name":"Foo Bar Baz"}',
       '[Logger] beforeInsert - {"name":"Bar Baz Foo"}',
@@ -198,6 +201,6 @@ describe('plugin', () => {
       expect(data[i]).toBe(log[i])
     }
 
-    expect(data.length).toBe(40)
+    expect(data.length).toBe(43)
   })
 })

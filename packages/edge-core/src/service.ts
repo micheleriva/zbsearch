@@ -34,7 +34,14 @@ import type {
   IndexStatusResponse,
   RebuildResult
 } from './types.js'
-import { assertValidDocument, dropInvalidOps } from './validation.js'
+import {
+  assertValidOps,
+  dropInvalidOps,
+  getKnownSchema,
+  infersSchema,
+  settleInferredSchema,
+  trackInferredSchema
+} from './validation.js'
 
 export interface CreateIndexInput {
   name: string
@@ -211,6 +218,10 @@ async function createIndexWithId(storage: ObjectStorage, id: string, input: Crea
     updatedAt: now
   }
 
+  if (infersSchema(meta) && !isShardGroupMeta(meta)) {
+    meta.inferredSchema = input.schema ?? {}
+  }
+
   await registerIndex(storage, meta)
   return meta
 }
@@ -238,6 +249,7 @@ async function appendWriteOps(
   const { changeId, bufferedAt, head } =
     ops.length === 1 ? await appendBufferOp(storage, meta.id, ops[0]!) : await appendWalBatch(storage, meta.id, ops)
 
+  trackInferredSchema(meta, ops)
   meta.pendingOps = head.pendingOps
   meta.status = meta.liveVersion ? meta.status : 'empty'
   await saveIndexMeta(storage, meta)
@@ -258,7 +270,7 @@ export async function bufferUpsert(
   options: BufferedWriteOptions = {}
 ): Promise<BufferedWriteResponse> {
   const meta = await getIndexMeta(storage, indexId)
-  assertValidDocument(meta, docId, doc)
+  assertValidOps(meta, [{ op: 'upsert', id: docId, doc }])
 
   if (isShardGroupMeta(meta)) {
     return bufferUpsertSharded(storage, meta, docId, doc, options)
@@ -296,9 +308,9 @@ export async function importDocuments(
 
   const version = newVersionId()
   const db = create({
-    schema: meta.schema,
+    schema: structuredClone(meta.schema ?? {}),
     language: meta.settings.language as any,
-    inferSchema: meta.settings.inferSchema,
+    inferSchema: infersSchema(meta),
     store: SNAPSHOT_STORE
   })
   const rows = documents.map(({ id, doc }) => ({ ...doc, id }))
@@ -325,6 +337,8 @@ export async function importDocuments(
   meta.pendingOps = 0
   meta.lastRebuildAt = new Date().toISOString()
   meta.lastAppliedOffset = null
+  delete meta.inferredSchema
+  settleInferredSchema(meta, db.schema, 0)
   await saveIndexMeta(storage, meta)
 
   return meta
@@ -339,11 +353,7 @@ export async function bufferBatch(
   const meta = await getIndexMeta(storage, indexId)
 
   // Before splitting by shard, so that a refused batch is not partially written
-  for (const operation of operations) {
-    if (operation.op === 'upsert') {
-      assertValidDocument(meta, operation.id, operation.doc)
-    }
-  }
+  assertValidOps(meta, operations)
 
   if (isShardGroupMeta(meta)) {
     return bufferBatchSharded(storage, meta, operations, options)
@@ -429,13 +439,8 @@ async function loadSnapshotDb(storage: ObjectStorage, meta: IndexMeta, cache: Sh
   return db
 }
 
-async function loadDocumentsFromSnapshot(
-  storage: ObjectStorage,
-  meta: IndexMeta,
-  cache: ShardCache
-): Promise<Map<string, Record<string, unknown>>> {
+function getSnapshotDocuments(db: AnyZBSearch | null): Map<string, Record<string, unknown>> {
   const docs = new Map<string, Record<string, unknown>>()
-  const db = await loadSnapshotDb(storage, meta, cache)
   if (!db) {
     return docs
   }
@@ -467,30 +472,28 @@ async function loadSearchableDb(
   meta: IndexMeta,
   cache: ShardCache
 ): Promise<{ db: AnyZBSearch; includesBuffer: boolean } | null> {
-  const { ops: bufferOps } = dropInvalidOps(meta, await readPendingBufferOps(storage, meta))
+  const pendingOps = await readPendingBufferOps(storage, meta)
+  const snapshotDb = await loadSnapshotDb(storage, meta, cache)
 
-  if (!meta.liveVersion && bufferOps.length === 0) {
-    return null
+  if (pendingOps.length === 0) {
+    return snapshotDb && { db: snapshotDb, includesBuffer: false }
   }
+
+  const { ops: bufferOps, schema } = dropInvalidOps(meta, pendingOps, getKnownSchema(meta, snapshotDb))
 
   if (bufferOps.length === 0) {
-    const db = await loadSnapshotDb(storage, meta, cache)
-    if (!db) {
-      return null
-    }
-    return { db, includesBuffer: false }
+    return snapshotDb && { db: snapshotDb, includesBuffer: false }
   }
 
-  const baseDocs = await loadDocumentsFromSnapshot(storage, meta, cache)
-  const merged = applyBufferOps(baseDocs, bufferOps)
+  const merged = applyBufferOps(getSnapshotDocuments(snapshotDb), bufferOps)
   if (merged.size === 0) {
     return null
   }
 
   const db = create({
-    schema: meta.schema,
+    schema,
     language: meta.settings.language as any,
-    inferSchema: meta.settings.inferSchema,
+    inferSchema: infersSchema(meta),
     store: SNAPSHOT_STORE
   })
   const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
@@ -609,7 +612,7 @@ async function runRebuild(
   await saveIndexMeta(storage, meta)
 
   try {
-    const baseDocs = await loadDocumentsFromSnapshot(storage, meta, {
+    const snapshotDb = await loadSnapshotDb(storage, meta, {
       get: async () => null,
       set: async () => {},
       delete: async () => {}
@@ -617,13 +620,13 @@ async function runRebuild(
     const { ops: frozenOps, frozenSegmentKeys } = coordinator
       ? await coordinator.freezeForRebuild(indexId)
       : await freezeBufferForRebuild(storage, indexId)
-    const { ops: bufferOps, skipped } = dropInvalidOps(meta, frozenOps)
-    const merged = applyBufferOps(baseDocs, bufferOps)
+    const { ops: bufferOps, skipped, schema } = dropInvalidOps(meta, frozenOps, getKnownSchema(meta, snapshotDb))
+    const merged = applyBufferOps(getSnapshotDocuments(snapshotDb), bufferOps)
 
     const db = create({
-      schema: meta.schema,
+      schema,
       language: meta.settings.language as any,
-      inferSchema: meta.settings.inferSchema,
+      inferSchema: infersSchema(meta),
       store: SNAPSHOT_STORE
     })
     const documents = [...merged.entries()].map(([id, doc]) => ({ ...doc, id }))
@@ -650,13 +653,17 @@ async function runRebuild(
         version,
         documents: documents.length,
         indexSizeBytes: snapshotBytes.byteLength,
-        lastRebuildAt
+        lastRebuildAt,
+        schema
       })
       return { ...finalized, ...report }
     }
 
     const head = await finalizeBufferAfterRebuild(storage, indexId, frozenSegmentKeys)
+    const { inferredSchema } = await getIndexMeta(storage, indexId)
 
+    meta.inferredSchema = inferredSchema
+    settleInferredSchema(meta, schema, head.pendingOps)
     meta.liveVersion = version
     meta.buildingVersion = null
     meta.status = documents.length > 0 || head.pendingOps > 0 ? 'ready' : 'empty'

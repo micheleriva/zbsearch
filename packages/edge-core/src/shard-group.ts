@@ -31,6 +31,7 @@ import {
   type SearchInput,
   type SearchOptions
 } from './service.js'
+import { assertValidOps, infersSchema } from './validation.js'
 
 const DEFAULT_SEARCH_LIMIT = 20
 
@@ -85,6 +86,11 @@ export async function bufferBatchSharded(
   const perShard: BatchOperation[][] = Array.from({ length: count }, () => [])
   for (const operation of operations) {
     perShard[shardForDoc(operation.id, count)]!.push(operation)
+  }
+
+  if (infersSchema(group)) {
+    const shardMetas = await Promise.all(shardIndexIds(group.id, count).map((id) => getIndexMeta(storage, id)))
+    shardMetas.forEach((shardMeta, i) => assertValidOps(shardMeta, perShard[i]!))
   }
 
   const results = await Promise.all(

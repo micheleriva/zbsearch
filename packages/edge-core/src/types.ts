@@ -16,6 +16,7 @@ export interface IndexMeta {
   id: string
   name: string
   schema?: AnySchema
+  inferredSchema?: AnySchema
   settings: IndexSettings
   shards?: { count: number }
   liveVersion: string | null

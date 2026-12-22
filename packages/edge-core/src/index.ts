@@ -86,6 +86,7 @@ export {
   rebuildIndex,
   runSearch
 } from './service.js'
+export { settleInferredSchema, trackInferredSchema } from './validation.js'
 export type { HttpRequest, HttpResponse, RouterContext } from './router.js'
 export { handleRequest, toResponse } from './router.js'
 export {

@@ -1,3 +1,5 @@
+import type { AnySchema } from 'zbsearch'
+
 import type { BufferHead, BufferOp, IndexMeta } from './types.js'
 
 export interface WalAppendResult {
@@ -16,6 +18,7 @@ export interface WalRebuildResult {
   documents: number
   indexSizeBytes: number
   lastRebuildAt: string
+  schema?: AnySchema
 }
 
 export interface WalCoordinator {

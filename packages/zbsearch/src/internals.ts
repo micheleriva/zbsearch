@@ -11,6 +11,7 @@ export {
   setDifference
 } from './utils.js'
 export { normalizeToken } from './components/tokenizer/index.js'
+export { inferSchemaFromDocument } from './components/inference.js'
 export { BM25 } from './components/algorithms.js'
 export {
   bm25Idf,
